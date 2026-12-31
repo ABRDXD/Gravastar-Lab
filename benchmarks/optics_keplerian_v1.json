@@ -52,5 +52,5 @@
     "width": 16,
     "height": 12
   },
-  "scope": "Same as optics_core_long_v1 except disk motion: prograde Keplerian circular geodesics (prescribed motion, not a self-consistent disk). Annulus [3,6] lies outside the prograde ISCO 2.32 of the exact Kerr exterior."
+  "scope": "Same as optics_core_long_v1 except disk motion: prograde Keplerian circular geodesics (prescribed motion, not a self-consistent disk). Annulus [3,6] lies outside the prograde ISCO 2.48 of the exact Kerr exterior."
 }
