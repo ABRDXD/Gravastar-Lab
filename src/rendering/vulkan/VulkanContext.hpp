@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -603,7 +604,12 @@ struct VulkanContext {
         in.synchronize(false);
         out.synchronize(false);
         DispatchResources resources(*this); // Destroy before the buffers.
+        const auto preparation = std::chrono::steady_clock::now();
         const ComputeProgram &program = compute_program(spirv);
+        const double preparation_milliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                      preparation)
+                .count();
         VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
         auto pool =
             structure<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
@@ -687,6 +693,7 @@ struct VulkanContext {
         resources.submitted = false;
         out.synchronize(true);
         DispatchResult result;
+        result.preparation_milliseconds = preparation_milliseconds;
         result.output.resize(output_bytes);
         std::memcpy(result.output.data(), out.mapped, output_bytes);
         if (resources.queries) {

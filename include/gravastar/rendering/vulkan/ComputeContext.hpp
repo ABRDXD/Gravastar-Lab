@@ -27,6 +27,7 @@ struct DeviceInfo final {
 struct DispatchResult final {
     std::vector<std::byte> output;
     double gpu_milliseconds{};
+    double preparation_milliseconds{}; // building the kernel; near 0 once it is kept
     bool timestamp_available{};
 };
 

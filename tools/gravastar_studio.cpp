@@ -541,6 +541,10 @@ int main(int argc, char **argv) {
                         ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
                                     st.rays_done, st.seconds);
                     ImGui::Text("GPU time %.2f s", st.gpu_milliseconds / 1000);
+                    // Only a kernel's first use costs real time; later images reuse it.
+                    if (st.preparation_milliseconds > 10)
+                        ImGui::Text("One-time setup: %.2f s (included above)",
+                                    st.preparation_milliseconds / 1000);
                     std::size_t fallback = 0;
                     for (std::size_t r = 1; r < 7; ++r)
                         fallback += st.fallback[r];

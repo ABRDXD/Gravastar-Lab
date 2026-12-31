@@ -19,8 +19,9 @@ then 8, 4, 2 and 1. Any change (maths, resolution, camera, emission, scene) canc
 the current job between chunks (2048 rays in Accurate, 16384 in Fast) and starts again; the first blocky
 image takes a fraction of a second. Colours are the diagnostic mapping of the
 linear data (`I/(1+I)`, gamma 1/2.2), not linear radiance. A 256x192 image
-takes about 6.5 s of GPU time on the RTX 3050 in Accurate; Fast has not been
-timed there yet.
+takes 7.9 s of GPU time on the RTX 3050 in Accurate and 0.1 s in Fast
+(timings in `GPU_TRACER.md`). A kernel's first use adds one-time setup, which
+the Render panel shows on its own line.
 
 **Maths.** The Render panel always names the setting in use.
 
@@ -64,7 +65,8 @@ presented frame with panels), `--frames N`, `--width`, `--height`.
 - The view shader (`shaders/gravastar_view.comp`) shows an RGBA8 source
   buffer scaled to the window with its aspect kept.
 - `tools/studio_render.cpp` runs the progressive render on a worker thread
-  that owns one `GpuTracer` per maths setting; the UI thread only copies the latest image.
+  that owns one `GpuTracer` per maths setting and colours the traced pixels on
+  all CPU threads (pixels are independent, so the image is the same); the UI thread only copies the latest image.
 - Ray colour and radiance come from `ray_sample`/`sample_color` in
   `include/gravastar/optics/scene.hpp`, shared with the CPU reports.
 
