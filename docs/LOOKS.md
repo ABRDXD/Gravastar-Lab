@@ -55,10 +55,10 @@ timings.** Fast maths, 1280x720:
 
 | Look | Wall time | Final colour step | Edge rays |
 | --- | ---: | ---: | ---: |
-| gold | 16.9 s | 0.47 s | 69,968 |
-| glass | 13.8 s | 0.72 s | 180 |
-| blue | 17.1 s | 0.50 s | 48,456 |
-| radio | 14.4 s | 0.06 s | 35,280 |
+| gold | 14.4 s | 0.49 s | 69,968 |
+| glass | 12.3 s | 0.77 s | 180 |
+| blue | 12.3 s | 0.42 s | 48,456 |
+| radio | 11.1 s | 0.05 s | 35,280 |
 
 Unfinished images are coloured without stars, and that work is held to about a
 fifth of the elapsed time.

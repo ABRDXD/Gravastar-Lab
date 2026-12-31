@@ -221,8 +221,21 @@ image, together with computing the camera frame once per image:
 | After, FP32 at 1e-6 (Fast) | 2.1 s | 0.7 s |
 
 The FP64 image is byte-identical before and after. At 128x96 the ray reports of
-both star scenes are identical too, in FP64 and FP32. These are not RTX 3050
-timings: a driver with its own shader cache gains less from the reuse.
+both star scenes are identical too, in FP64 and FP32. A driver with its own shader cache gains less from the reuse.
+
+The same image on the RTX 3050 laptop (2026-12-31, read off the studio's Render
+panel, one run each, no "before" run):
+
+| Setting | Wall time | GPU time | CPU re-traces |
+| --- | ---: | ---: | ---: |
+| Fast, first run after the build | 1.7 s | 0.09 s | 39 |
+| Fast, later launch | 0.4 s | 0.11 s | 39 |
+| Accurate | 8.5 s | 7.87 s | 2 |
+
+The 1.3 s between the two Fast runs is probably the driver compiling and then
+caching the kernels. Accurate is limited by the FP64 kernel itself. These runs
+predate colouring the pixels on several threads, which on llvmpipe cut the
+time outside the GPU in a warm Fast image from 0.31 s to about 0.18 s.
 
 ## Not covered
 

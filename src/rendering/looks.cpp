@@ -249,14 +249,38 @@ std::vector<Star> make_stars(const Style &st) {
     }
     return stars;
 }
-const std::vector<Star> &stars_for(Look look) {
+// Stars sorted into cubic cells of the unit sphere's bounding box.
+struct StarIndex {
+    static constexpr int cells = 100;
+    static int cell(double v) { return std::clamp(int((v + 1) * cells / 2), 0, cells - 1); }
+    static std::size_t key(int a, int b, int c) {
+        return (std::size_t(a) * cells + std::size_t(b)) * cells + std::size_t(c);
+    }
+    std::vector<std::uint32_t> first, order; // stars of cell k: order[first[k] .. first[k+1])
+    explicit StarIndex(std::span<const Star> stars)
+        : first(std::size_t(cells) * cells * cells + 1), order(stars.size()) {
+        auto star_key = [](const Star &s) {
+            return key(cell(s.direction[0]), cell(s.direction[1]), cell(s.direction[2]));
+        };
+        for (const auto &s : stars)
+            ++first[star_key(s) + 1];
+        for (std::size_t i = 1; i < first.size(); ++i)
+            first[i] += first[i - 1];
+        auto next = first;
+        for (std::size_t i = 0; i < stars.size(); ++i)
+            order[next[star_key(stars[i])]++] = std::uint32_t(i);
+    }
+};
+struct Sky {
+    std::vector<Star> stars;
+    StarIndex index;
+    explicit Sky(const Style &st) : stars(make_stars(st)), index(stars) {}
+};
+const Sky &sky_for(Look look) { // made once per look, then kept
     static std::mutex mutex;
-    static std::map<Look, std::vector<Star>> cache;
+    static std::map<Look, Sky> cache;
     std::lock_guard lock(mutex);
-    auto &stars = cache[look];
-    if (stars.empty())
-        stars = make_stars(style(look));
-    return stars;
+    return cache.try_emplace(look, style(look)).first->second;
 }
 std::uint32_t pack(const Colour &c) {
     std::uint32_t out = 0xff000000U;
@@ -398,26 +422,13 @@ std::vector<std::uint32_t> find_edges(const LightMap &map) {
     return out;
 }
 
+namespace {
 std::vector<StarImage> place_stars(const LightMap &map, std::span<const Star> stars,
-                                   unsigned threads, double cap, double span) {
-    // Stars sorted into cubic cells of the unit sphere's bounding box.
-    constexpr int cells = 100;
-    constexpr double size = 2.0 / cells;
-    auto cell = [](double v) { return std::clamp(int((v + 1) / size), 0, cells - 1); };
-    auto key = [](int a, int b, int c) { return (std::size_t(a) * cells + b) * cells + c; };
-    std::vector<std::uint32_t> first(std::size_t(cells) * cells * cells + 1), order(stars.size());
-    auto star_key = [&](const Star &s) {
-        return key(cell(s.direction[0]), cell(s.direction[1]), cell(s.direction[2]));
-    };
-    for (const auto &s : stars)
-        ++first[star_key(s) + 1];
-    for (std::size_t i = 1; i < first.size(); ++i)
-        first[i] += first[i - 1];
-    {
-        auto next = first;
-        for (std::size_t i = 0; i < stars.size(); ++i)
-            order[next[star_key(stars[i])]++] = std::uint32_t(i);
-    }
+                                   const StarIndex &index, unsigned threads, double cap,
+                                   double span) {
+    const auto &first = index.first, &order = index.order;
+    const auto cell = StarIndex::cell;
+    const auto key = StarIndex::key;
     using V = std::array<double, 3>;
     auto det = [](const V &a, const V &b, const V &c) {
         return a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) +
@@ -481,6 +492,12 @@ std::vector<StarImage> place_stars(const LightMap &map, std::span<const Star> st
     for (const auto &row : rows)
         out.insert(out.end(), row.begin(), row.end());
     return out;
+}
+} // namespace
+
+std::vector<StarImage> place_stars(const LightMap &map, std::span<const Star> stars,
+                                   unsigned threads, double cap, double span) {
+    return place_stars(map, stars, StarIndex(stars), threads, cap, span);
 }
 
 std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOptions options) {
@@ -548,7 +565,8 @@ std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOption
     if (options.stars && st.star_gain > 0) {
         const double sigma = .62 * std::max(scale, .9);
         const float gain = st.star_gain * float(scale * scale);
-        for (const auto &s : place_stars(map, stars_for(look), threads)) {
+        const auto &sky = sky_for(look);
+        for (const auto &s : place_stars(map, sky.stars, sky.index, threads, 60, .2)) {
             const int cx = int(s.x), cy = int(s.y);
             std::array<double, 81> weight{};
             double total = 0;

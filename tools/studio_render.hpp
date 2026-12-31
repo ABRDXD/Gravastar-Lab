@@ -39,6 +39,7 @@ struct RenderStatus {
     int level{};                       // current block size (16..1), 0 when done
     std::size_t rays_done{}, rays_total{};
     double gpu_milliseconds{}, seconds{};
+    double preparation_milliseconds{}; // building GPU kernels, included in seconds
     std::array<std::size_t, 7> fallback{}; // GpuTracer::reasons
     std::size_t near_tangent{};        // CPU re-traces that recorded a tangency
     bool finished{}, running{};
