@@ -438,6 +438,14 @@ if(GRAVASTAR_DESKTOP)
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
             GRAVASTAR_TRACE32_SPV="${GRAVASTAR_TRACE32_SPV}")
         add_dependencies(gravastar_gpu_trace gravastar_trace_shader)
+        # FP32 with FP64 edge re-traces against full FP64 (docs/EDGE_STUDY.md).
+        add_executable(gravastar_edge_study src/experiments/edge_study.cpp)
+        target_link_libraries(gravastar_edge_study PRIVATE gravastar_gpu_optics)
+        target_compile_definitions(gravastar_edge_study PRIVATE
+            GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+            GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
+            GRAVASTAR_TRACE32_SPV="${GRAVASTAR_TRACE32_SPV}")
+        add_dependencies(gravastar_edge_study gravastar_trace_shader)
         # Recording on the real renderer (docs/RECORDING.md). The smoke job is
         # recorded in two parts, encoded, then frames are re-rendered from
         # scratch and must match the resumed job byte for byte.
