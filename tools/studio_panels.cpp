@@ -45,7 +45,29 @@ std::vector<SceneEntry> list_scenes(const std::filesystem::path &benchmarks) {
     return out;
 }
 
-void science_panel(const o::Scene &s, const std::string &name) {
+void label_strip(const o::Scene &s, rendering::Look look, bool fast_maths) {
+    const auto *viewport = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Size.y - 8), ImGuiCond_Always,
+                            ImVec2(.5F, 1.F));
+    ImGui::SetNextWindowBgAlpha(.7F);
+    ImGui::Begin("##labels", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                     ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing |
+                     ImGuiWindowFlags_NoNav);
+    const bool toy = s.geometry.family == g::Family::toy;
+    ImGui::Text("Look: %s   |   Maths: %s   |   %s", std::string(rendering::look_name(look)).c_str(),
+                fast_maths ? "Fast (small rounding errors)" : "Accurate",
+                toy ? "Gravastar (theory, never observed)" : "Black hole (Kerr)");
+    ImGui::TextUnformatted("Calculated: how light bends, and how motion and gravity change its brightness.");
+    if (toy)
+        ImGui::TextUnformatted("Our choice: a see-through shell, the centre, the disk's size and speed.");
+    else
+        ImGui::TextUnformatted("Our choice: the disk's size and speed.");
+    ImGui::TextUnformatted(std::string(rendering::look_label(look)).c_str());
+    ImGui::End();
+}
+
+void science_panel(const o::Scene &s, const std::string &name, rendering::Look look) {
     place(Side::right, 12, 420, 220);
     ImGui::Begin("Science status");
     ImGui::Text("Scene: %s", name.c_str());
@@ -64,7 +86,8 @@ void science_panel(const o::Scene &s, const std::string &name) {
     ImGui::BulletText("Disk: prescribed %s motion, not a self-consistent disk.",
                       s.disk_motion == o::DiskMotion::zamo ? "ZAMO" : "Keplerian");
     ImGui::BulletText("Background: artistic star field; only its redshift is physics.");
-    ImGui::BulletText("Colours: diagnostic mapping, not linear radiance.");
+    ImGui::BulletText("Colours: %s look, not linear radiance.",
+                      std::string(rendering::look_name(look)).c_str());
     ImGui::End();
 }
 

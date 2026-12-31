@@ -62,7 +62,7 @@ listed in [THIRD_PARTY.md](THIRD_PARTY.md). It also builds the FP64 GPU tracer
 studio (`gravastar_studio`, [studio](docs/STUDIO.md)), which shows a scene
 rendered on the GPU with an orbit camera and inspection panels. Its tests
 include a device audit, FP32 kernel comparisons, the GPU-vs-CPU per-pixel
-checks and three studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
+checks and four studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
 runs the recorder test. The recorder is tested only on a synthetic 64x64,
 30-frame job. Measured counts for every build are in
 [the reconciliation record](docs/RECONCILE_STATUS.md).
