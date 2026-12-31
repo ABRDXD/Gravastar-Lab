@@ -209,6 +209,21 @@ compute context's limits of 16384 workgroups and a 30-second fence deadline;
 a 4096-ray FP64 batch of these scenes takes about 0.5 s. Each ray is bounded
 by the scene's attempt and affine budgets.
 
+Each kernel's pipeline is built once per `ComputeContext` and reused. It used
+to be rebuilt for every batch. Measured 2026-12-31 on Mesa llvmpipe (a software
+Vulkan driver, 4 CPU threads), studio at 256x192, wall time to a finished
+image, together with computing the camera frame once per image:
+
+| Build | Wall time | GPU time |
+| --- | ---: | ---: |
+| Before, FP64 | 39.3 s | 2.7 s |
+| After, FP64 (Accurate) | 4.0 s | 2.5 s |
+| After, FP32 at 1e-6 (Fast) | 2.1 s | 0.7 s |
+
+The FP64 image is byte-identical before and after. At 128x96 the ray reports of
+both star scenes are identical too, in FP64 and FP32. These are not RTX 3050
+timings: a driver with its own shader cache gains less from the reuse.
+
 ## Not covered
 
 No nonterminal events (shell joins) on the GPU; they never affect a path. The FP32 build is the recording path (`RECORDING.md`) and does not meet

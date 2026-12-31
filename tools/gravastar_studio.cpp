@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
         std::filesystem::path scene_path = "benchmarks/optics_keplerian_stars_v1.json";
         std::optional<std::array<double, 3>> start_camera;
         std::optional<std::array<int, 2>> start_inspect;
+        std::optional<gravastar::studio::Maths> start_maths;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg(argv[i]);
             if (arg == "--help") {
@@ -79,6 +80,7 @@ int main(int argc, char **argv) {
                              "--frames N (0=until closed) | --capture image.ppm | --shader PATH\n"
                              "--scene benchmarks/X.json: angular-patch scene to render (FP64 GPU)\n"
                              "--camera r,theta,phi: start camera (clamped to the orbit limits)\n"
+                             "--maths fast|accurate: FP32 preview (default) or FP64 reference\n"
                              "--inspect x,y: re-trace that render pixel on the CPU at start\n"
                              "--screenshot image.ppm: last presented frame, panels included\n"
                              "--smoke: calibration pattern only; 24 frames, resize/minimize/restore "
@@ -115,7 +117,14 @@ int main(int argc, char **argv) {
                 shader_path = value;
             else if (arg == "--scene")
                 scene_path = value;
-            else if (arg == "--inspect") {
+            else if (arg == "--maths") {
+                if (value == "fast")
+                    start_maths = gravastar::studio::Maths::fast;
+                else if (value == "accurate")
+                    start_maths = gravastar::studio::Maths::accurate;
+                else
+                    throw std::invalid_argument("--maths must be fast or accurate");
+            } else if (arg == "--inspect") {
                 std::array<int, 2> xy{};
                 if (std::sscanf(std::string(value).c_str(), "%d,%d", &xy[0], &xy[1]) != 2)
                     throw std::invalid_argument("--inspect expects x,y");
@@ -167,9 +176,13 @@ int main(int argc, char **argv) {
         }
         std::array<float, 240> frame_ms{};
         std::size_t frame_slot = 0;
-        // Render heights at the scene's aspect ratio (FP64: ~120 us per ray).
+        // Render heights at the scene's aspect ratio.
         constexpr std::array<int, 4> heights{96, 192, 288, 384};
         int quality = 1;
+        // Live view starts in Fast; the render smoke test keeps the reference
+        // path unless --maths says otherwise.
+        auto maths = start_maths.value_or(render_smoke ? gravastar::studio::Maths::accurate
+                                                       : gravastar::studio::Maths::fast);
         std::optional<gravastar::studio::ProgressiveRender> render;
         // Orbit camera in the scene's BL coordinates around the axis. Elevation
         // stops 0.05 rad short of either pole (the launch frame's polar margin),
@@ -203,7 +216,7 @@ int main(int argc, char **argv) {
             return s;
         };
         auto restart = [&] {
-            render->start({current_scene(), scene_path.filename().string()});
+            render->start({current_scene(), maths, scene_path.filename().string()});
         };
         std::vector<gravastar::studio::SceneEntry> scenes;
         int scene_index = -1;
@@ -231,7 +244,7 @@ int main(int argc, char **argv) {
                     scene_index = static_cast<int>(i);
         }
         if (scene) {
-            render.emplace(GRAVASTAR_TRACE64_SPV);
+            render.emplace(GRAVASTAR_TRACE64_SPV, GRAVASTAR_TRACE32_SPV);
             clamp_camera();
             restart();
         }
@@ -459,7 +472,17 @@ int main(int argc, char **argv) {
                             ImGui::EndCombo();
                         }
                     }
-                    ImGui::TextUnformatted("FP64 GPU tracer, CPU fallback (docs/GPU_TRACER.md).");
+                    int maths_index = maths == gravastar::studio::Maths::fast ? 0 : 1;
+                    const char *maths_labels[] = {"Fast (FP32)", "Accurate (FP64)"};
+                    if (ImGui::Combo("Maths", &maths_index, maths_labels, 2)) {
+                        maths = maths_index == 0 ? gravastar::studio::Maths::fast
+                                                 : gravastar::studio::Maths::accurate;
+                        restart();
+                    }
+                    ImGui::TextUnformatted(
+                        maths == gravastar::studio::Maths::fast
+                            ? "Showing: FAST preview, small rounding errors."
+                            : "Showing: ACCURATE, full reference maths.");
                     ImGui::TextUnformatted("Colours: diagnostic mapping of linear data.");
                     const char *labels[] = {"96 rows", "192 rows", "288 rows", "384 rows"};
                     if (ImGui::Combo("Resolution", &quality, labels, 4))
@@ -527,7 +550,8 @@ int main(int argc, char **argv) {
                     if (!st.error.empty())
                         ImGui::TextColored(ImVec4(1, .4F, .4F, 1), "Error: %s", st.error.c_str());
                     ImGui::End();
-                    gravastar::studio::science_panel(*scene, scene_path.filename().string());
+                    gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
+                                                     scene_path.filename().string());
                     if (gravastar::studio::emission_panel(*scene, saved_background,
                                                           emission_message))
                         restart();
@@ -574,7 +598,9 @@ int main(int argc, char **argv) {
             const auto st = render->status();
             std::cout << "render generation=" << st.generation << " rays=" << st.rays_done << '/'
                       << st.rays_total << " level=" << st.level << " finished=" << st.finished
-                      << " gpu_s=" << st.gpu_milliseconds / 1000 << " shown=" << view_width << 'x'
+                      << " gpu_s=" << st.gpu_milliseconds / 1000 << " maths="
+                      << (maths == gravastar::studio::Maths::fast ? "fast" : "accurate")
+                      << " shown=" << view_width << 'x'
                       << view_height << " error=" << (st.error.empty() ? "none" : st.error)
                       << '\n';
         }

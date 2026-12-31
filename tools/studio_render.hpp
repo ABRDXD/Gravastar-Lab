@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// Progressive studio render on a worker thread. The worker owns an FP64
-// GpuTracer (docs/GPU_TRACER.md) and refines the image coarse to fine: one
+// Progressive studio render on a worker thread. The worker owns one GpuTracer
+// per maths setting (docs/GPU_TRACER.md), made when first used, and refines the image coarse to fine: one
 // ray per 16x16 block, then 8, 4, 2 and 1, each sample filling its block
 // until finer samples replace it. A new job cancels the current one between
 // chunks and restarts from the coarsest level.
@@ -17,8 +17,17 @@
 #include <vector>
 
 namespace gravastar::studio {
+// Accurate: FP64 at the scene's own tolerance, the reference path.
+// Fast: FP32 at fast_tolerance, the recorder's preview path. FP32 cannot meet
+// the scene tolerance: most rays would fail their null check and go to the CPU.
+enum class Maths { accurate, fast };
+inline constexpr double fast_tolerance = 1e-6;
+inline optics::Scene with_maths(const optics::Scene &s, Maths m) {
+    return m == Maths::fast ? optics::with_tolerance(s, fast_tolerance) : s;
+}
 struct RenderJob {
     optics::Scene scene;   // width/height are the render resolution
+    Maths maths{Maths::accurate}; // applied to the scene by the worker
     std::string name;
 };
 struct RenderStatus {
@@ -34,7 +43,7 @@ struct RenderStatus {
 
 class ProgressiveRender final {
   public:
-    explicit ProgressiveRender(std::string trace_spirv);
+    ProgressiveRender(std::string fp64_spirv, std::string fp32_spirv);
     ~ProgressiveRender();
     ProgressiveRender(const ProgressiveRender &) = delete;
     ProgressiveRender &operator=(const ProgressiveRender &) = delete;
@@ -47,7 +56,7 @@ class ProgressiveRender final {
     void run(std::stop_token stop);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
 
-    std::string spirv_;
+    std::string fp64_spirv_, fp32_spirv_;
     mutable std::mutex mutex_;
     std::condition_variable_any wake_;
     std::optional<RenderJob> pending_;

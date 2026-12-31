@@ -6,8 +6,8 @@
 namespace gravastar::studio {
 namespace o = optics;
 
-ProgressiveRender::ProgressiveRender(std::string trace_spirv)
-    : spirv_(std::move(trace_spirv)),
+ProgressiveRender::ProgressiveRender(std::string fp64_spirv, std::string fp32_spirv)
+    : fp64_spirv_(std::move(fp64_spirv)), fp32_spirv_(std::move(fp32_spirv)),
       worker_([this](std::stop_token stop) { run(stop); }) {}
 
 ProgressiveRender::~ProgressiveRender() {
@@ -40,16 +40,23 @@ RenderStatus ProgressiveRender::status() const {
 }
 
 void ProgressiveRender::run(std::stop_token stop) {
-    std::optional<rendering::GpuTracer> tracer;
-    try {
-        rendering::vulkan::ComputeOptions options;
-        options.validation = rendering::vulkan::ValidationMode::automatic;
-        tracer.emplace(spirv_.c_str(), options);
-    } catch (const std::exception &e) {
-        std::lock_guard lock(mutex_);
-        status_.error = std::string("GPU tracer unavailable: ") + e.what();
-        return;
-    }
+    std::optional<rendering::GpuTracer> accurate, fast;
+    auto tracer_for = [&](Maths maths) -> rendering::GpuTracer & {
+        const bool fp32 = maths == Maths::fast;
+        auto &tracer = fp32 ? fast : accurate;
+        if (!tracer) {
+            rendering::vulkan::ComputeOptions options;
+            options.validation = rendering::vulkan::ValidationMode::automatic;
+            try {
+                tracer.emplace((fp32 ? fp32_spirv_ : fp64_spirv_).c_str(), options,
+                               fp32 ? rendering::GpuTracer::Precision::fp32
+                                    : rendering::GpuTracer::Precision::fp64);
+            } catch (const std::exception &e) {
+                throw std::runtime_error(std::string("GPU tracer unavailable: ") + e.what());
+            }
+        }
+        return *tracer;
+    };
     while (!stop.stop_requested()) {
         RenderJob job;
         std::uint64_t generation;
@@ -72,7 +79,8 @@ void ProgressiveRender::run(std::stop_token stop) {
             ++version_;
         }
         try {
-            render(job, generation, *tracer);
+            job.scene = with_maths(job.scene, job.maths);
+            render(job, generation, tracer_for(job.maths));
         } catch (const std::exception &e) {
             std::lock_guard lock(mutex_);
             status_.error = e.what();
@@ -89,7 +97,12 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
         s.position[2] <= std::numbers::pi / 2 ? o::Chart::north : o::Chart::south;
     const auto begin = std::chrono::steady_clock::now();
     std::vector<char> traced(std::size_t(w) * h, 0);
-    constexpr std::size_t chunk = 2048; // about 0.25 s of FP64 GPU work
+    // Work between cancel checks: about 0.25 s of FP64 GPU work. FP32 steps are
+    // far cheaper, so larger chunks spend less time on per-batch overhead.
+    const std::size_t chunk = job.maths == Maths::fast ? 16384 : 2048;
+    // The camera frame is the same for every pixel; computing it once gives
+    // the same launch states and samples bit for bit.
+    const auto camera = o::scene_observer(s);
     for (int level : {16, 8, 4, 2, 1}) {
         std::vector<int> xs, ys;
         for (int y = 0; y < h; y += level)
@@ -108,7 +121,7 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
             const std::size_t count = std::min(chunk, xs.size() - first);
             std::vector<o::State> initial(count), start(count);
             for (std::size_t i = 0; i < count; ++i) {
-                initial[i] = o::scene_pixel(s, xs[first + i], ys[first + i]);
+                initial[i] = o::scene_pixel(s, camera, xs[first + i], ys[first + i]);
                 start[i] = o::transform_state(initial[i], o::Chart::boyer_lindquist, patch);
             }
             const auto result = tracer.trace(s, start, patch, chunk, &cancel_);
@@ -119,7 +132,8 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
             for (std::size_t i = 0; i < count; ++i) {
                 const auto &t = result.rays[i].trace;
                 tangent += !t.tangencies.empty();
-                const auto c = o::sample_color(t.outcome, o::ray_sample(s, initial[i], t));
+                const auto c = o::sample_color(
+                    t.outcome, o::ray_sample(s, camera.frame, initial[i], t));
                 colours[i] = 0xff000000U | std::uint32_t(c[2]) << 16 | std::uint32_t(c[1]) << 8 |
                              std::uint32_t(c[0]);
             }
