@@ -52,7 +52,7 @@
     "width": 16,
     "height": 12
   },
-  "scope": "Same as optics_core_long_v1 except disk motion: prograde Keplerian circular geodesics (prescribed motion, not a self-consistent disk). Annulus [3,6] lies outside the prograde ISCO 2.32 of the exact Kerr exterior. Adds the separate static-star background channel (artistic star field; physical frequency shift).",
+  "scope": "Same as optics_core_long_v1 except disk motion: prograde Keplerian circular geodesics (prescribed motion, not a self-consistent disk). Annulus [3,6] lies outside the prograde ISCO 2.48 of the exact Kerr exterior. Adds the separate static-star background channel (artistic star field; physical frequency shift).",
   "background": {
     "model": "static_star_sphere_v1",
     "seed": 1,
