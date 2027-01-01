@@ -55,7 +55,8 @@ vec2 gas_density(GasModel m, vec3 p, float R) {
     if (abs(zn) > 6.0)
         return vec2(0.0, 1.0);
     // Undo the orbital motion of `time`: shear has wound the pattern up.
-    float turned = sqrt(m.mass) / (R * sqrt(R)) * m.time;
+    float root = sqrt(m.mass);
+    float turned = root / (R * sqrt(R) + m.spin * root) * m.time; // Kerr circular orbit
     float co = cos(turned), si = sin(turned);
     float x = (p.x * co + p.y * si) / R, y = (p.y * co - p.x * si) / R;
     float z = p.z * (0.05 / m.thickness);

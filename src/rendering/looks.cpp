@@ -378,6 +378,8 @@ LightMap make_light_map(const o::Scene &s) {
     map.fov = s.fov;
     map.disk_inner = s.settings.disk_inner;
     map.disk_outer = s.settings.disk_outer;
+    map.mass = s.geometry.mass;
+    map.spin = s.geometry.spin;
     map.samples.resize(std::size_t(s.width) * std::size_t(s.height));
     return map;
 }
@@ -499,9 +501,11 @@ void add_sparks(std::vector<Colour> &light, const LightMap &map, Look look, floa
     std::uint64_t state = 0x737061726bULL;
     auto next = [&] { return unit(splitmix(state++)); };
     const int count = int(90 * (outer * outer - inner * inner));
+    const double root = std::sqrt(map.mass);
     for (int i = 0; i < count; ++i) {
         const double r = std::sqrt(std::lerp(inner * inner, outer * outer, next())),
-                     phi = 2 * std::numbers::pi * next(), bright = next();
+                     start = 2 * std::numbers::pi * next(), bright = next(),
+                     phi = start + root / (r * std::sqrt(r) + map.spin * root) * map.elapsed;
         const Spark spark{r * std::cos(phi), r * std::sin(phi), r,
                           std::min(40.0, .35 * std::pow(1 - bright, -1 / .95))};
         grid[std::size_t(cell_of(spark.x)) * cells + cell_of(spark.y)].push_back(spark);

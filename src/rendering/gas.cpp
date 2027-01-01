@@ -76,7 +76,8 @@ Density density(const Model &m, V3 p, float R) {
     const float zn = p.z / (m.thickness * R);
     if (std::abs(zn) > 6)
         return {0, 1};
-    const float turned = std::sqrt(m.mass) / (R * std::sqrt(R)) * m.time;
+    const float root = std::sqrt(m.mass);
+    const float turned = root / (R * std::sqrt(R) + m.spin * root) * m.time; // Kerr circular orbit
     const float co = std::cos(turned), si = std::sin(turned);
     const float x = (p.x * co + p.y * si) / R, y = (p.y * co - p.x * si) / R;
     const float z = p.z * (.05F / m.thickness);

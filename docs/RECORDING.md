@@ -70,8 +70,9 @@ Overrides become part of the job identity: `--precision fp32|fp64`,
   - `view`: `standard` (default) or `low`, the tilted camera near a wider disk.
   - `gas`: `thin` (default, a flat disk that does not turn) or `thick`.
   - `gas_speed`: how much time, in units of M, passes for the thick gas in one
-    second of video. The gas then turns at the real orbital speed for each
-    radius. Its clumps are made up. Light is still traced as if the gas stood
+    second of video. The gas and its sparks then turn at the
+    orbital speed each radius has around the Kerr exterior. The clumps are made
+    up. Light is still traced as if the gas stood
     still while the light crosses it.
   - `radiance` must be false, and `--measure` needs a spec without a look.
   - `benchmarks/recording_gold_gas_v1.json` is a 12-second gold film. Try it

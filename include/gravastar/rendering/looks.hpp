@@ -49,6 +49,8 @@ struct LightMap {
     int width{}, height{};
     double fov{};                       // vertical, radians
     double disk_inner{}, disk_outer{};
+    double mass{1}, spin{};
+    double elapsed{};                   // orbital time the specks have moved on, in films
     std::vector<LightSample> samples;   // width * height, row by row
     // Extra rays for pixels on an edge: four per entry of `edges`, at the
     // quarter points of the pixel. Empty until traced.

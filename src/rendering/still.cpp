@@ -135,6 +135,7 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
     if (gas) {
         s.settings.disk = false;
         map.gas.resize(map.samples.size());
+        map.elapsed = gas->time - GasDisk{}.time;
         map.disk_inner = gas->inner;
         map.disk_outer = gas->outer;
     }
