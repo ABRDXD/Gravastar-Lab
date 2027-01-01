@@ -291,6 +291,28 @@ std::string_view look_label(Look look) {
     return "";
 }
 
+std::vector<std::uint32_t> star_rays(const LightMap &map, Look look, double faintest,
+                                     unsigned threads) {
+    const auto st = style(look);
+    if (look == Look::plain || !(st.star_gain > 0))
+        return {};
+    // The star's size and gain are those in develop().
+    const double scale = map.height / 720.0, sigma = .62 * std::max(scale, .9);
+    const double peak = st.star_gain * scale * scale / (2 * std::numbers::pi * sigma * sigma);
+    std::vector<std::uint32_t> out;
+    for (const auto &s : place_stars(map, sky_for(look).stars, threads)) {
+        const auto c = glow(float(s.temperature));
+        if (!(s.flux * peak * std::max({c[0], c[1], c[2]}) >= faintest))
+            continue;
+        for (int y = int(s.y); y <= std::min(int(s.y) + 1, map.height - 1); ++y)
+            for (int x = int(s.x); x <= std::min(int(s.x) + 1, map.width - 1); ++x)
+                out.push_back(std::uint32_t(y) * std::uint32_t(map.width) + std::uint32_t(x));
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 o::Scene look_view(const o::Scene &scene, Look look) {
     if (look == Look::plain)
         return scene;
