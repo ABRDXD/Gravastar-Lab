@@ -152,6 +152,7 @@ StillStatus ProgressiveRender::still_status() const {
 void ProgressiveRender::make_still(const StillJob &job, rendering::GpuTracer &tracer) {
     auto still = job.still;
     still.scene = with_maths(still.scene, job.maths);
+    rendering::check_still_path(job.png); // before the long part, not after it
     const auto picture = rendering::render_still(tracer, still, still_progress_);
     std::string message = "Cancelled. No picture was saved.";
     if (!picture.pixels.empty()) {

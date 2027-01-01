@@ -13,7 +13,7 @@
 namespace gravastar::studio {
 enum class Side { left, right };
 // Default position and size of a panel (first use only; the user may move it).
-void place(Side side, float top, float width, float height);
+void place(Side side, float top, float width, float height, bool fold = true);
 
 struct SceneEntry {
     std::string name;

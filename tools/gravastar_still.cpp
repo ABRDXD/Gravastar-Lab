@@ -114,6 +114,7 @@ int main(int argc, char **argv) {
         if (!options.empty())
             throw std::invalid_argument("unknown option --" + options.begin()->first);
 
+        r::check_still_path(out); // before the long part, not after it
         const auto precision = fast ? r::GpuTracer::Precision::fp32 : r::GpuTracer::Precision::fp64;
         r::GpuTracer tracer(fast ? GRAVASTAR_TRACE32_SPV : GRAVASTAR_TRACE64_SPV, {}, precision);
         r::StillProgress progress;

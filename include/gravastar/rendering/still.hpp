@@ -47,6 +47,9 @@ struct StillPicture {
 StillPicture render_still(GpuTracer &, const Still &, StillProgress &);
 // Memory a still needs at its peak, in bytes.
 std::size_t still_memory(const Still &);
+// Throws unless FILE.png and its note can be written: the name ends in .png,
+// neither exists yet and the folder (made if missing) accepts files.
+void check_still_path(const std::filesystem::path &png);
 // Writes FILE.png, and FILE.json saying how it was made, what is calculated
 // and what is only for looks. Never overwrites an existing picture.
 void save_still(const std::filesystem::path &png, const StillPicture &, const Still &,

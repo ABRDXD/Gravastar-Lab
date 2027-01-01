@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
         gravastar::rendering::vulkan::ComputeOptions options;
         bool smoke{}, render_smoke{}, until_finished{};
         int start_rows = 192;
-        int width = 1001, height = 613, frames = 0;
+        int width = 1440, height = 960, frames = 0; // room for every panel
         std::filesystem::path capture, shader_path, screenshot;
         std::filesystem::path scene_path = "benchmarks/optics_keplerian_stars_v1.json";
         std::optional<std::array<double, 3>> start_camera;

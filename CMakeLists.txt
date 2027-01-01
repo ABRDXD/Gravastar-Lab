@@ -534,6 +534,9 @@ if(GRAVASTAR_DESKTOP)
         add_test(NAME still_tool_clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${GRAVASTAR_STILL_SMOKE}")
         add_test(NAME still_tool COMMAND gravastar_still --out "${GRAVASTAR_STILL_SMOKE}/low.png"
             --size 160x90 --rays 2 --maths fast --shot low --effects cinematic)
+        # A name that can't be saved is refused before anything is traced.
+        add_test(NAME still_tool_bad_name COMMAND gravastar_still --out results/local/picture.jpg)
+        set_tests_properties(still_tool_bad_name PROPERTIES WILL_FAIL TRUE TIMEOUT 5 LABELS desktop)
         set_tests_properties(still_tool_clean PROPERTIES FIXTURES_SETUP still_clean LABELS desktop)
         set_tests_properties(still_tool PROPERTIES FIXTURES_REQUIRED still_clean LABELS desktop)
         # Needs a Wayland or X11 session.

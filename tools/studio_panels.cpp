@@ -14,12 +14,19 @@ namespace gravastar::studio {
 namespace o = optics;
 namespace g = geometry;
 
-void place(Side side, float top, float width, float height) {
+void place(Side side, float top, float width, float height, bool fold) {
     const auto *viewport = ImGui::GetMainViewport();
     const float x = side == Side::left ? viewport->WorkPos.x + 12
                                        : viewport->WorkPos.x + viewport->WorkSize.x - width - 12;
+    // In a low window a panel that would start near or below the bottom edge is
+    // folded to its title there, where it can be seen and opened.
+    const float room = viewport->WorkSize.y, title = ImGui::GetFrameHeight() + 4;
+    const bool low = room - top < .6F * height;
+    if (low)
+        top = std::max(0.F, room - (fold ? title : height + title));
     ImGui::SetNextWindowPos(ImVec2(x, viewport->WorkPos.y + top), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowCollapsed(low && fold, ImGuiCond_FirstUseEver);
 }
 
 o::Scene load_scene(const std::filesystem::path &path) {
@@ -282,7 +289,7 @@ std::filesystem::path picture_path(rendering::Look look) {
 
 PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
     auto action = PictureAction::none;
-    place(Side::left, 712, 360, 226);
+    place(Side::left, 712, 360, 226, false); // never hide the Render button
     ImGui::Begin("Save a picture");
     ImGui::BeginDisabled(st.running);
     const char *sizes[] = {"1920 x 1080", "2560 x 1440 (1440p)", "3840 x 2160 (4K)"};
@@ -311,7 +318,7 @@ PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
         const double each = c.seconds_per_ray[std::size_t(c.maths)];
         // Smoothing edges adds rays, about one in twelve.
         if (each > 0)
-            ImGui::Text("About %s on this computer",
+            ImGui::Text("Up to about %s on this computer",
                         duration_text(1.08 * each * size[0] * size[1] * n * n).c_str());
         else
             ImGui::TextUnformatted("Show the view in this maths once to get a time.");

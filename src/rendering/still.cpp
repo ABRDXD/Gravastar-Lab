@@ -183,14 +183,33 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
     } else {
         auto light = light_image(map, still.look, {.effects = still.effects});
         map = {}; // the glow needs the room
+        if (progress.cancel)
+            return out;
         if (still.rays > 1)
             light = average_light(light, s.width, s.height, still.rays);
         out.pixels = finish_image(std::move(light), still.width, still.height, still.look,
                                   still.effects);
     }
+    if (progress.cancel)
+        out.pixels.clear();
     out.colour_seconds = seconds_since(colouring);
     out.seconds = seconds_since(begin);
     return out;
+}
+
+void check_still_path(const std::filesystem::path &png) {
+    if (png.extension() != ".png")
+        throw std::invalid_argument("a picture's name must end in .png");
+    auto note = png, partial = png;
+    note.replace_extension(".json");
+    partial += ".part";
+    if (std::filesystem::exists(png) || std::filesystem::exists(note))
+        throw std::runtime_error("will not overwrite " + png.string());
+    if (png.has_parent_path())
+        std::filesystem::create_directories(png.parent_path());
+    if (!std::ofstream(partial, std::ios::binary))
+        throw std::runtime_error("cannot write " + png.string());
+    std::filesystem::remove(partial);
 }
 
 void save_still(const std::filesystem::path &png, const StillPicture &picture, const Still &still,
@@ -198,14 +217,9 @@ void save_still(const std::filesystem::path &png, const StillPicture &picture, c
                 std::string_view device) {
     if (picture.pixels.empty())
         throw std::invalid_argument("no picture to save");
-    if (png.extension() != ".png")
-        throw std::invalid_argument("a picture's name must end in .png");
+    check_still_path(png); // again: another program may have been quicker
     auto note = png;
     note.replace_extension(".json");
-    if (std::filesystem::exists(png) || std::filesystem::exists(note))
-        throw std::runtime_error("will not overwrite " + png.string());
-    if (png.has_parent_path())
-        std::filesystem::create_directories(png.parent_path());
     recording::Rgb8Image image{picture.width, picture.height, {}};
     image.rgb.resize(3 * picture.pixels.size());
     for (std::size_t i = 0; i < picture.pixels.size(); ++i)
