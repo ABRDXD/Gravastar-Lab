@@ -440,8 +440,12 @@ int main(int argc, char **argv) {
                                      oy = 0.5 * (fb.height - scale * view_height);
                         const int px = int(std::floor((mx + 0.5 - ox) / scale)),
                                   py = int(std::floor((my + 0.5 - oy) / scale));
-                        if (px >= 0 && py >= 0 && px < view_width && py < view_height)
-                            inspection = gravastar::studio::inspect(current_scene(), px, py);
+                        if (px >= 0 && py >= 0 && px < view_width && py < view_height) {
+                            // Just after a resolution change the picture still has the old size.
+                            const auto s = current_scene();
+                            inspection = gravastar::studio::inspect(s, px * s.width / view_width,
+                                                                    py * s.height / view_height);
+                        }
                     }
                     const auto st = render->status();
                     gravastar::studio::place(gravastar::studio::Side::left, 274, 360, 426);
