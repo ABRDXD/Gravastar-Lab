@@ -42,6 +42,7 @@ struct RenderStatus {
     double preparation_milliseconds{}; // building GPU kernels, included in seconds
     std::array<std::size_t, 7> fallback{}; // GpuTracer::reasons
     std::size_t near_tangent{};        // CPU re-traces that recorded a tangency
+    std::size_t unresolved{};          // rays without an answer, drawn black
     bool finished{}, running{};
     std::size_t edge_rays{};           // extra rays that smooth edges (not in plain)
     double colour_seconds{};           // last conversion of light data to colours
@@ -55,7 +56,8 @@ class ProgressiveRender final {
     ~ProgressiveRender();
     ProgressiveRender(const ProgressiveRender &) = delete;
     ProgressiveRender &operator=(const ProgressiveRender &) = delete;
-    void start(RenderJob job); // cancels any current job
+    // Replaces any current job, which still shows its first coarse picture.
+    void start(RenderJob job);
     // Shows the current image in another look. No ray is traced again, except
     // the edge rays when the image was made in the plain look, which has none.
     void set_look(rendering::Look look);
@@ -75,6 +77,7 @@ class ProgressiveRender final {
                                                      std::uint64_t generation);
     // Edge rays (if the look wants them) and the final image of a finished job.
     void finish(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
+    void clear_picture(const optics::Scene &s); // caller holds mutex_
 
     std::string fp64_spirv_, fp32_spirv_;
     mutable std::mutex mutex_;
@@ -85,6 +88,7 @@ class ProgressiveRender final {
     bool recolour_{};              // guarded by mutex_
     rendering::LightMap map_;      // worker thread only
     std::uint64_t generation_{};
+    bool shown_{true}; // the current job has put up a picture, or there is none
     std::vector<std::uint32_t> pixels_;
     int width_{}, height_{};
     std::uint64_t version_{}, fetched_{};

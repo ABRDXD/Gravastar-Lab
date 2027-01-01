@@ -17,7 +17,9 @@ The window shows the selected scene traced by the GPU tracer with CPU
 fallback (`GPU_TRACER.md`), refined coarse to fine: one ray per 16x16 block,
 then 8, 4, 2 and 1. Any change (maths, resolution, camera, emission, scene) cancels
 the current job between chunks (2048 rays in Accurate, 16384 in Fast) and starts again; the first blocky
-image takes a fraction of a second. Colours are the chosen look; Plain is the
+image takes a fraction of a second. The old picture stays up until then, and a
+job always shows its first picture before it gives way, so dragging the camera
+keeps updating the view. Colours are the chosen look; Plain is the
 diagnostic mapping of the linear data (`I/(1+I)`, gamma 1/2.2). None is linear
 radiance. A 256x192 image in Plain
 takes 7.9 s of GPU time on the RTX 3050 in Accurate and 0.1 s in Fast
@@ -78,6 +80,7 @@ presented frame with panels), `--frames N`, `--width`, `--height`.
 | CTest | What it does |
 | --- | --- |
 | `vulkan_studio_smoke` | Calibration pattern, 24 frames, resize, minimize/restore, three exact-pixel captures, at least 20 frames with the ImGui overlay drawn |
+| `studio_render_drag` | No window: restarts the render every 2 ms, as a camera drag does, in both maths settings; pictures must keep coming and never be blank; the last one must finish |
 | `vulkan_studio_render_smoke` | Real render: first image; a long 384-row job cancelled by a quality change (measured 52 ms to the next job, ceiling 3 s); resize; minimize/restore; a camera change; finished image; screenshot with at least 50 colours (measured 638). Runs in Accurate |
 | `vulkan_studio_render_smoke_fast` | The same script in Fast |
 | `vulkan_studio_render_smoke_look` | The same script in Fast with the gold look, then a look change that must not trace rays again |

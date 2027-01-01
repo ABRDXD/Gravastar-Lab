@@ -40,8 +40,8 @@ ProgressiveRender::ProgressiveRender(std::string fp64_spirv, std::string fp32_sp
       worker_([this](std::stop_token stop) { run(stop); }) {}
 
 ProgressiveRender::~ProgressiveRender() {
+    worker_.request_stop(); // before cancel_: run() checks them in the other order
     cancel_ = true;
-    worker_.request_stop();
     wake_.notify_all();
 }
 
@@ -50,7 +50,10 @@ void ProgressiveRender::start(RenderJob job) {
     look_ = job.look;
     recolour_ = false;
     pending_ = std::move(job);
-    cancel_ = true; // the current job stops at its next chunk
+    // The current job stops at its next chunk, or once its first picture is up:
+    // otherwise a drag, which restarts every frame, would never show one.
+    if (shown_)
+        cancel_ = true;
     wake_.notify_all();
 }
 
@@ -122,15 +125,16 @@ void ProgressiveRender::run(std::stop_token stop) {
             job = std::move(*pending_);
             pending_.reset();
             cancel_ = false;
+            if (stop.stop_requested())
+                cancel_ = true; // the destructor's own cancel may just have been cleared
             generation = ++generation_;
-            pixels_.assign(std::size_t(job.scene.width) * job.scene.height, 0xff100c0cU);
-            width_ = job.scene.width;
-            height_ = job.scene.height;
+            shown_ = false; // the previous picture stays up until this job has one
+            const auto shown_look = status_.look; // of the picture that stays up
             status_ = {};
+            status_.look = shown_look;
             status_.generation = generation;
-            status_.rays_total = pixels_.size();
+            status_.rays_total = std::size_t(job.scene.width) * job.scene.height;
             status_.running = true;
-            ++version_;
         }
         try {
             job.scene = with_maths(job.scene, job.maths);
@@ -142,6 +146,7 @@ void ProgressiveRender::run(std::stop_token stop) {
             std::lock_guard lock(mutex_);
             status_.error = e.what();
             status_.running = false;
+            clear_picture(job.scene); // not the previous scene's picture under this error
         }
     }
 }
@@ -154,6 +159,9 @@ bool ProgressiveRender::publish(std::uint64_t generation, bool stars) {
     if (generation != generation_)
         return false;
     pixels_ = std::move(image);
+    width_ = map_.width;
+    height_ = map_.height;
+    shown_ = true;
     status_.look = look;
     status_.colour_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
@@ -186,9 +194,13 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
         const auto result = tracer.trace(s, start, patch, chunk, &cancel_);
         if (result.cancelled)
             return {};
-        std::size_t tangent = 0;
-        for (const auto &ray : result.rays)
+        std::size_t tangent = 0, unresolved = 0;
+        for (const auto &ray : result.rays) {
             tangent += !ray.trace.tangencies.empty();
+            const auto outcome = ray.trace.outcome;
+            unresolved += outcome != o::Outcome::escaped && outcome != o::Outcome::emitted &&
+                          outcome != o::Outcome::capture_surface;
+        }
         parallel_ranges(count, [&](std::size_t begin_ray, std::size_t end_ray) {
             for (std::size_t i = begin_ray; i < end_ray; ++i)
                 out[first + i] =
@@ -202,6 +214,7 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
         for (std::size_t r = 0; r < 7; ++r)
             status_.fallback[r] += result.fallback[r];
         status_.near_tangent += tangent;
+        status_.unresolved += unresolved;
     }
     return out;
 }
@@ -233,6 +246,14 @@ void ProgressiveRender::finish(const RenderJob &job, std::uint64_t generation,
             status_.edge_rays = pixels.size();
     }
     publish(generation, true);
+}
+
+void ProgressiveRender::clear_picture(const o::Scene &s) {
+    pixels_.assign(std::size_t(s.width) * s.height, 0xff100c0cU);
+    width_ = s.width;
+    height_ = s.height;
+    shown_ = true;
+    ++version_;
 }
 
 void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
@@ -279,10 +300,14 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
             const bool last = first + chunk >= pixels.size();
             if (last && level == 1)
                 break; // finish() makes the final image
-            if ((level == 16 && last) || colour_seconds < .2 * elapsed) {
+            // The first picture is the whole coarse one: the old one stays up till then.
+            if (level == 16 ? last : colour_seconds < .2 * elapsed) {
                 if (!publish(generation, false))
                     return;
                 colour_seconds += status().colour_seconds;
+                std::lock_guard lock(mutex_);
+                if (pending_)
+                    return; // a newer job waited only for this picture
             }
         }
     }

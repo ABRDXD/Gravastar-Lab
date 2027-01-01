@@ -501,8 +501,12 @@ int main(int argc, char **argv) {
                                      oy = 0.5 * (fb.height - scale * view_height);
                         const int px = int(std::floor((mx + 0.5 - ox) / scale)),
                                   py = int(std::floor((my + 0.5 - oy) / scale));
-                        if (px >= 0 && py >= 0 && px < view_width && py < view_height)
-                            inspection = gravastar::studio::inspect(current_scene(), px, py);
+                        if (px >= 0 && py >= 0 && px < view_width && py < view_height) {
+                            // Just after a resolution change the picture still has the old size.
+                            const auto s = current_scene();
+                            inspection = gravastar::studio::inspect(s, px * s.width / view_width,
+                                                                    py * s.height / view_height);
+                        }
                     }
                     const auto st = render->status();
                     gravastar::studio::place(gravastar::studio::Side::left, 274, 360, 426);
@@ -624,6 +628,9 @@ int main(int argc, char **argv) {
                     ImGui::Text("Re-traced on CPU: %zu (core %zu, near tangency %zu)", fallback,
                                 st.fallback[1], st.fallback[2]);
                     ImGui::Text("Near-tangent flags on CPU re-traces: %zu", st.near_tangent);
+                    if (st.unresolved > 0)
+                        ImGui::TextColored(ImVec4(1, .5F, .3F, 1),
+                                           "Rays without an answer: %zu (drawn black)", st.unresolved);
                     if (!st.error.empty())
                         ImGui::TextColored(ImVec4(1, .4F, .4F, 1), "Error: %s", st.error.c_str());
                     ImGui::End();
@@ -692,7 +699,7 @@ int main(int argc, char **argv) {
                       << " gpu_s=" << st.gpu_milliseconds / 1000 << " maths="
                       << (maths == gravastar::studio::Maths::fast ? "fast" : "accurate")
                       << " look=" << gravastar::rendering::look_key(st.look)
-                      << " edge_rays=" << st.edge_rays << " colour_s=" << st.colour_seconds
+                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved << " colour_s=" << st.colour_seconds
                       << " seconds=" << st.seconds << " shown=" << view_width << 'x'
                       << view_height << " error=" << (st.error.empty() ? "none" : st.error)
                       << '\n';
