@@ -4,6 +4,7 @@
 // build) with CPU fallback, shared by gravastar_gpu_trace, the studio and the
 // recorder. Contracts: docs/GPU_TRACER.md.
 #include "gravastar/optics/scene.hpp"
+#include "gravastar/rendering/gas.hpp"
 #include "gravastar/rendering/vulkan/ComputeContext.hpp"
 #include <array>
 #include <atomic>
@@ -20,8 +21,12 @@ class GpuTracer final {
                                                "null_drift"};
     struct Ray {
         optics::Trace trace;  // GPU result, or the CPU re-trace when flagged
-        int gpu_outcome{};    // 0 needs_cpu, 1 escaped, 2 emitted, 3 capture
+        int gpu_outcome{};    // 0 needs_cpu, 1 escaped, 2 emitted, 3 capture, 4 hidden
         int reason{};         // index into reasons
+        GasSample gas;        // only filled when tracing with a gas disk
+        // The gas in front lets less than gas_opaque through, so the path was
+        // not followed to its end and `trace` has no outcome.
+        bool hidden{};
     };
     struct Result {
         std::vector<Ray> rays;
@@ -48,6 +53,12 @@ class GpuTracer final {
     [[nodiscard]] Result trace(const optics::Scene &, std::span<const optics::State> start,
                                optics::Chart patch, std::size_t batch = 4096,
                                const std::atomic<bool> *cancel = nullptr);
+    // The same paths, with the light of a thick gas disk summed along each
+    // one (shaders/gravastar_gas.glsl, build gravastar_trace_gasNN.spv next
+    // to the others). The gas replaces the scene's thin disk: rays go through.
+    [[nodiscard]] Result trace(const optics::Scene &, std::span<const optics::State> start,
+                               optics::Chart patch, const GasDisk &, std::size_t batch = 4096,
+                               const std::atomic<bool> *cancel = nullptr);
     [[nodiscard]] const vulkan::DeviceInfo &device() const;
     [[nodiscard]] Precision precision() const noexcept { return precision_; }
     [[nodiscard]] const std::string &core_kernel_path() const noexcept { return core_path_; }
@@ -56,12 +67,14 @@ class GpuTracer final {
 
   private:
     template <class Real>
-    Result run(const optics::Scene &, std::span<const optics::State>, optics::Chart, std::size_t,
-               const std::atomic<bool> *);
+    Result run(const optics::Scene &, std::span<const optics::State>, optics::Chart, const GasDisk *,
+               std::size_t, const std::atomic<bool> *);
     vulkan::ComputeContext gpu_;
     std::vector<std::uint32_t> code_;
     std::string core_path_;
     std::vector<std::uint32_t> core_code_;
+    std::string gas_path_;
+    std::vector<std::uint32_t> gas_code_; // read when first used
     Precision precision_;
     unsigned threads_;
 };

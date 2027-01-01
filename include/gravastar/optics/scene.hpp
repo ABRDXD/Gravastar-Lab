@@ -24,6 +24,9 @@ struct Scene {
   double fov;
   int width, height;
   bool angular{};
+  // Framing: the camera turned about its line of sight (radians), then the
+  // picture shifted, in half picture heights. Zero leaves every ray as it was.
+  double roll{}, shift_right{}, shift_up{};
 };
 inline Scene parse_scene(const tools::Json &j) {
   if (j.at("schema_version") != 1)
@@ -129,18 +132,24 @@ inline Scene with_tolerance(Scene s, double tolerance) {
 inline Observer scene_observer(const Scene &s) {
   return observer(s.geometry, s.position, s.omega);
 }
+// Direction of a pixel's ray in the camera's frame: e_r, e_theta, e_phi.
+inline std::array<double, 3> scene_sight(const Scene &s, int x, int y) {
+  double tangent = std::tan(s.fov / 2);
+  double right = (2 * (x + .5) / s.width - 1) * tangent * s.width / s.height;
+  double up = (1 - 2 * (y + .5) / s.height) * tangent;
+  if (s.roll != 0 || s.shift_right != 0 || s.shift_up != 0) {
+    const double a = right + s.shift_right * tangent, b = up + s.shift_up * tangent;
+    right = a * std::cos(s.roll) - b * std::sin(s.roll);
+    up = a * std::sin(s.roll) + b * std::cos(s.roll);
+  }
+  return {-1, -up, right};
+}
 // With the camera's observer computed once per image (same result as below).
 inline State scene_pixel(const Scene &s, const Observer &camera, int x, int y) {
-  double tangent = std::tan(s.fov / 2);
-  double right = (2 * (x + .5) / s.width - 1) * tangent * s.width / s.height;
-  double up = (1 - 2 * (y + .5) / s.height) * tangent;
-  return launch(camera, {-1, -up, right});
+  return launch(camera, scene_sight(s, x, y));
 }
 inline State scene_pixel(const Scene &s, int x, int y) {
-  double tangent = std::tan(s.fov / 2);
-  double right = (2 * (x + .5) / s.width - 1) * tangent * s.width / s.height;
-  double up = (1 - 2 * (y + .5) / s.height) * tangent;
-  return launch(s.geometry, s.position, {-1, -up, right}, s.omega);
+  return launch(s.geometry, s.position, scene_sight(s, x, y), s.omega);
 }
 inline tools::Json point_report(const Point &p) {
   return {{"affine", p.affine},

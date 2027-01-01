@@ -126,5 +126,6 @@ a solid-angle flux or a global error bound.
 
 No hotspots, volumetric transfer, opacity, returning radiation or time
 dependence (PLAN.md lists these as separate extensions). No polarization.
-The background uses the escape radius, not an asymptotic sky. The star field
+The background uses the escape radius, not an asymptotic sky; only the looks
+([LOOKS.md](LOOKS.md)) put their stars at infinity. The star field
 has no physical spectrum. GYOTO comparison of emission is not done.

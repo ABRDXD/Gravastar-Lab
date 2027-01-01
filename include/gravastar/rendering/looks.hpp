@@ -5,6 +5,8 @@
 // redshifts and intensities come from the tracer; colours, glow, disk
 // streaks, stars and clouds are for looks only.
 #include "gravastar/optics/scene.hpp"
+#include "gravastar/rendering/effects.hpp"
+#include "gravastar/rendering/gas.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -26,6 +28,8 @@ std::string_view look_label(Look);
 // escape radius. Geometry, spin and disk motion stay the scene's. plain
 // returns the scene unchanged. Throws if the disk has no stable orbits.
 optics::Scene look_view(const optics::Scene &, Look);
+// The same look from a low, tilted camera close to a wider disk.
+optics::Scene low_shot(const optics::Scene &);
 
 // What a look needs to know about one ray.
 struct LightSample {
@@ -35,7 +39,7 @@ struct LightSample {
     float redshift{1};           // g = nu_observed / nu_emitted
     float intensity{};           // disk only: g^4 (r_in/r)^3
     float radius{}, azimuth{};   // disk only: Boyer-Lindquist hit point
-    std::array<float, 3> direction{}; // sky only: unit vector at the escape sphere
+    std::array<float, 3> direction{}; // sky only: unit vector, very far away
     std::uint32_t plain{0xff100c0cU}; // diagnostic colour, RGBA8
 };
 LightSample light_sample(const optics::Scene &, const optics::Frame &camera,
@@ -45,14 +49,20 @@ struct LightMap {
     int width{}, height{};
     double fov{};                       // vertical, radians
     double disk_inner{}, disk_outer{};
+    double mass{1}, spin{};
+    double elapsed{};                   // orbital time the specks have moved on, in films
     std::vector<LightSample> samples;   // width * height, row by row
     // Extra rays for pixels on an edge: four per entry of `edges`, at the
     // quarter points of the pixel. Empty until traced.
     std::vector<std::uint32_t> edges;
     std::vector<LightSample> edge_samples;
+    // Thick gas in front of the samples, one each, or empty without gas. The
+    // samples then hold what lies behind it, never a disk hit.
+    std::vector<GasSample> gas, edge_gas;
 };
 LightMap make_light_map(const optics::Scene &);
-// Pixels whose neighbours ended differently or hit a distant part of the disk.
+// Pixels whose neighbours ended differently, hit a distant part of the disk or
+// show clearly different gas.
 std::vector<std::uint32_t> find_edges(const LightMap &);
 
 struct Star {
@@ -81,7 +91,19 @@ std::vector<std::uint32_t> star_rays(const LightMap &, Look, double faintest, un
 struct DevelopOptions {
     bool stars{true};   // off while an image is still being refined
     unsigned threads{}; // 0: all hardware threads; never changes the result
+    Effects effects{};  // ignored by plain; radio has its own beam and ramp
 };
-// RGBA8 image (0xAABBGGRR) of the map in one look.
+// RGBA8 image (0xAABBGGRR) of the map in one look: light_image() followed by
+// finish_image(), or the stored diagnostic colours for plain.
 std::vector<std::uint32_t> develop(const LightMap &, Look, DevelopOptions = {});
+// Linear light of every pixel with stars and sparks, before glow and film.
+// Uses only the detail, sparks and sky effects. Not for plain.
+std::vector<LinearColour> light_image(const LightMap &, Look, DevelopOptions = {});
+// Averages n x n rays into one pixel. Bright rays count less, so an edge
+// against very bright gas stays smooth after the film curve.
+std::vector<LinearColour> average_light(const std::vector<LinearColour> &, int width, int height,
+                                        int n, unsigned threads = 0);
+// The remaining effects, or beam and colour ramp for radio.
+std::vector<std::uint32_t> finish_image(std::vector<LinearColour>, int width, int height, Look,
+                                        const Effects &, unsigned threads = 0);
 } // namespace gravastar::rendering

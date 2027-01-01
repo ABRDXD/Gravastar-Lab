@@ -61,7 +61,8 @@ Requires a Vulkan 1.3 driver and `glslc`. Vendored Vulkan headers and GLFW are
 listed in [THIRD_PARTY.md](THIRD_PARTY.md). It also builds the FP64 GPU tracer
 (`gravastar_gpu_trace`, [GPU tracer](docs/GPU_TRACER.md)) and the desktop
 studio (`gravastar_studio`, [studio](docs/STUDIO.md)), which shows a scene
-rendered on the GPU with an orbit camera and inspection panels. Its tests
+rendered on the GPU with an orbit camera and inspection panels and saves
+high-quality pictures ([looks and pictures](docs/LOOKS.md)). Its tests
 include a device audit, FP32 kernel comparisons, the GPU-vs-CPU per-pixel
 checks and four studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
 runs the recorder test on a synthetic 64x64, 30-frame job; the 1920x1080 run
