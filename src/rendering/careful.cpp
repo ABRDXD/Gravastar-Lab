@@ -89,7 +89,8 @@ std::size_t redo_risky(std::vector<RayMark> &marks, int width, int height, const
 
 CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene &scene,
                             const RaySink &sink, const CarefulRule &rule,
-                            const std::atomic<bool> *cancel, const MoreRays &more) {
+                            const std::atomic<bool> *cancel, const MoreRays &more,
+                            CarefulProgress *progress) {
     if (fast.precision() != GpuTracer::Precision::fp32 ||
         accurate.precision() != GpuTracer::Precision::fp64)
         throw std::invalid_argument("careful tracing needs an FP32 and an FP64 tracer, in that order");
@@ -134,6 +135,8 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
                     sink(p, camera.frame, initial[i], t);
                 }
             });
+            if (progress)
+                (&tracer == &fast ? progress->done : progress->redone) += size;
         }
         return true;
     };
@@ -146,6 +149,8 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
     begin = Clock::now();
     out.redone = redo_risky(marks, scene.width, scene.height, rule,
                             [&](std::span<const std::uint32_t> list) {
+                                if (progress)
+                                    progress->risky += list.size();
                                 return pass(accurate, scene, list.size(),
                                             [&](std::size_t i) { return std::size_t(list[i]); });
                             });
@@ -161,6 +166,8 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
         if (list.empty())
             break;
         out.redone += list.size();
+        if (progress)
+            progress->risky += list.size();
         pass(accurate, scene, list.size(), [&](std::size_t i) { return std::size_t(list[i]); });
     }
     out.careful_seconds = seconds_since(begin);

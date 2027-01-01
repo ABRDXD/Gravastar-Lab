@@ -8,14 +8,16 @@ no ray outcome differed from full FP64 and no pixel was more than 8 levels
 off. It needed 2.2 to 3.3% of the FP64 work. It is not bit-identical.
 
 **In the glowing looks (2027-01-01), nearly:** every ray ends where FP64 says,
-but the edge rule alone leaves up to 63 pixels of a 1280×720 picture more than
-8 levels off, nearly all of them stars. The light rule below removes almost all
-of them: 0 pixels in gold and blue and 1 in glass, for 8 to 11% of the FP64
+but the edge rule alone leaves up to 42 pixels of a 1280×720 picture more than
+8 levels off, nearly all of them stars. The light rule below leaves none in gold,
+blue or glass from the looks' own cameras at that size, for 8 to 12% of the FP64
 work. It is not perfect from every camera, so this improves Fast pictures, and
 Accurate pictures keep FP64 for every ray. The reusable forms are
 `rendering::trace_careful` (`rendering/careful.hpp`) and, for the looks,
-`rendering::trace_careful_light` (`rendering/careful_looks.hpp`). Nothing in the
-studio or the recorder uses them yet.
+`rendering::trace_careful_light` (`rendering/careful_looks.hpp`). The
+studio's Render button and `gravastar_still` offer it as a third kind of maths
+for saved pictures ("Saved pictures" below). The live view and the recorder do
+not use it.
 
 ## The rule
 
@@ -68,27 +70,29 @@ work instead of 3.3%.
 
 `gravastar_look_study`, from each look's own camera (r = 28). "Over 8" counts
 pixels of the developed picture that differ from full FP64 by more than 8 of
-255 levels; "rays" counts wrong outcomes.
+255 levels; "rays" counts wrong outcomes. All numbers in this section and the
+next two were measured again after the stars moved to infinity (0d53a3c), except
+where stated.
 
 | Picture | FP32 alone: rays / over 8 | Careful edges: rays / over 8 | Worst | FP64 work |
 | --- | ---: | ---: | ---: | ---: |
-| gold, 1280×720 | 14 / 63 | 0 / 19 | 67 | 5.0% |
-| blue, 1280×720 | 5 / 34 | 0 / 26 | 55 | 3.8% |
-| glass, 1280×720 | 29 / 115 | 0 / 63 | 131 | 0.8% |
+| gold, 1280×720 | 14 / 55 | 0 / 15 | 23 | 5.0% |
+| blue, 1280×720 | 5 / 24 | 0 / 16 | 117 | 3.8% |
+| glass, 1280×720 | 29 / 93 | 0 / 42 | 82 | 0.8% |
 | radio, 1280×720 | 10 / 0 | 0 / 0 | 1 | 2.5% |
-| gold, 960×540, 2×2 rays per pixel | 47 / 56 | 0 / 11 | 39 | 3.8% |
-| glass, 960×540, 2×2 rays per pixel | 37 / 43 | 0 / 35 | 48 | 0.7% |
+| gold, 960×540, 2×2 rays per pixel | 47 / 61 | 0 / 13 | 23 | 3.8% |
+| glass, 960×540, 2×2 rays per pixel | 37 / 35 | 0 / 28 | 35 | 0.7% |
 
 **Why stars remain.** The looks draw stars as points placed by the directions
 of neighbouring rays, so a small direction error moves a bright star by part
 of a pixel or changes whether it is drawn. With stars switched off, careful
-edges leave 10 pixels over 8 levels in glass (worst 15) and none in gold or
-blue.
+edges left 10 pixels over 8 levels in glass (worst 15) and none in gold or
+blue (before the stars moved).
 
 **Flicker with the edge rule.** Six frames at 640×360, the camera turning
 0.0105 rad per frame. The error changed by more than 8 levels between two frames
-in at most 12 pixels (gold) and 15 (glass), against 28 and 31 with FP32 alone.
-The real motion changes about 12,000 and 8,000 pixels by that much.
+in at most 9 pixels (gold) and 33 (glass), against 24 and 52 with FP32 alone.
+The real motion changes about 10,500 and 7,600 pixels by that much.
 
 ## The light rule: stars and fine sky detail
 
@@ -115,27 +119,61 @@ It repeats until nothing new is named, two or three rounds.
 
 | Picture | Edge rule: over 8 / worst | With the light rule: over 8 / worst | FP64 work |
 | --- | ---: | ---: | ---: |
-| gold, 1280×720 | 19 / 67 | 0 / 4 | 5.0% → 9.3% |
-| blue, 1280×720 | 26 / 55 | 0 / 2 | 3.8% → 7.9% |
-| glass, 1280×720 | 63 / 131 | 1 / 11 | 0.8% → 11.3% |
+| gold, 1280×720 | 15 / 23 | 0 / 6 | 5.0% → 9.3% |
+| blue, 1280×720 | 16 / 117 | 0 / 2 | 3.8% → 7.9% |
+| glass, 1280×720 | 42 / 82 | 0 / 4 | 0.8% → 12.2% |
 | radio, 1280×720 (rule not needed) | 0 / 1 | 0 / 1 | 2.5% |
-| gold, 960×540, 2×2 rays per pixel | 11 / 39 | 0 / 3 | 3.8% → 6.3% |
-| glass, 960×540, 2×2 rays per pixel | 35 / 48 | 1 / 9 | 0.7% → 8.1% |
+| gold, 960×540, 2×2 rays per pixel | 13 / 23 | 0 / 2 | 3.8% → 6.3% |
+| glass, 960×540, 2×2 rays per pixel | 28 / 35 | 0 / 4 | 0.7% → 8.8% |
 
 The thresholds were chosen on the first three. These cameras were run only
 after that, at 1280×720:
 
 | Look, r, inclination | Edge rule: over 8 / worst | With the light rule: over 8 / worst | FP64 work |
 | --- | ---: | ---: | ---: |
-| gold, 20, 34° | 47 / 69 | 0 / 4 | 11.8% |
-| glass, 18, 52° | 260 / 142 | 9 / 31 | 15.9% |
-| blue, 22, 87° | 44 / 138 | 0 / 5 | 11.0% |
-| gold, 15, 115° | 66 / 137 | 0 / 5 | 11.9% |
+| gold, 20, 34° | 41 / 53 | 0 / 4 | 12.2% |
+| glass, 18, 52° | 236 / 111 | 2 / 15 | 17.0% |
+| blue, 22, 87° | 27 / 56 | 0 / 7 | 11.4% |
+| gold, 15, 115° | 81 / 110 | 0 / 7 | 12.5% |
 
 **Flicker with the light rule:** in the same six frames, no pixel's error changed
-by more than 8 levels in gold or glass. At 640×360 it took 16 to 17% of the FP64
+by more than 8 levels in gold or glass. At 640×360 it took 15 to 17% of the FP64
 work: small pictures have more stars and edges per ray. Nobody has watched a
 video of it.
+
+## Saved pictures
+
+`render_still()` takes an FP64 tracer for careful maths. Every ray of the grid
+goes through `trace_careful_light`. The extra rays at edges, four per edge ray,
+go straight to FP64. Scored against the same picture with every ray in FP64,
+4 rays per pixel, natural effects unless stated, on llvmpipe:
+
+| Picture | Fast: pixels over 8 levels (worst) | Careful (worst) | Rays in FP64 | Seconds fast / careful / accurate |
+| --- | ---: | ---: | ---: | ---: |
+| gold 1920×1080 | 160 (55) | 0 (4) | 4.6% | 42 / 80 / 187 |
+| glass 1920×1080 | 325 (192) | 7 (20) | 3.1% | 47 / 74 / 225 |
+| glass 960×540 | 59 (35) | 0 (4) | 5.6% | 10 / 16 / 50 |
+| gold 960×540, cinematic effects | 86 (45) | 16 (29) | 8.7% | 12 / 22 / 50 |
+
+The seconds come from a software GPU. They say nothing about a real card, where FP64 costs far more: on an
+RTX 3050 expect most of the time to go into the FP64 rays.
+
+- **Edge rays.** Leaving them in FP32 kept 5 of 5 wrong pixels in a small gold
+  picture. Redoing only edge pixels whose four rays disagree left 1 at 960×540
+  with one ray per pixel; sending all of them to FP64 left 0 (before the stars
+  moved).
+- **Large glass** keeps 7 pixels, with the worst 20 levels off. Before the stars
+  moved it kept none, so expect a few such pixels from some views.
+- **Cinematic effects** keep a few wrong pixels. The sparks amplify small
+  errors in where a ray hits the disk. Also redoing sharp detail on the disk
+  took 2.4 times the FP64 rays and still left 6 (before the stars moved), so it was
+  not kept.
+- **Thick gas is refused.** Its FP32 errors are spread over the whole disk: with
+  36% of the rays redone, a 480×270 gold picture still had 888 pixels over 8
+  levels, against 1,497 in Fast.
+- The studio's time estimate assumes that 20% of half a million rays are redone,
+  that the share halves for four times as many rays, and that each costs twice
+  an average FP64 ray. Measured shares stay just below that.
 
 ## Speed on an RTX 3050
 
@@ -178,8 +216,8 @@ likely cause. `setup_s` now shows it.
 - "FP64 work" is the share of right-hand-side calls, not of time. The FP32 pass
   comes on top.
 - The first table is one ray per pixel in the plain colours, with cameras
-  between r = 6.5 and 8. The looks were measured without their extra edge rays,
-  effects or thick gas.
+  between r = 6.5 and 8. The light rule's own tables leave out the extra edge
+  rays and the effects; "Saved pictures" includes them.
 - The light rule has not been timed on the RTX 3050. It costs more FP64 work than
   the edge rule timed above.
 - Two scenes. A new scene or a farther camera needs its own run.

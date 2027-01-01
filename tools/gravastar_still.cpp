@@ -7,6 +7,7 @@
 #include <iomanip>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <thread>
 
 namespace r = gravastar::rendering;
@@ -28,7 +29,8 @@ void usage() {
            "  --shot look|low   the look's own view, or a low, tilted camera (default look)\n"
            "  --size WxH        pixels (default 1920x1080)\n"
            "  --rays N          rays per side of a pixel, 1 to 8: 2 means 4 rays (default 2)\n"
-           "  --maths fast|accurate   (default accurate)\n"
+           "  --maths fast|careful|accurate   (default accurate); careful is fast maths with\n"
+           "                    edges and stars redone in accurate maths, not for thick gas\n"
            "  --gas thin|thick  a flat disk, or gas with real depth (default thin)\n"
            "  --effects off|natural|cinematic   (default natural)\n"
            "  --r, --theta, --phi, --fov, --roll VALUE   camera, angles in degrees\n"
@@ -92,10 +94,10 @@ int main(int argc, char **argv) {
         still.height = int(number(size.substr(cross + 1)));
         still.rays = int(number(take("rays", "2")));
         const auto maths = take("maths", "accurate");
-        if (maths != "fast" && maths != "accurate")
-            throw std::invalid_argument("--maths must be fast or accurate");
-        const bool fast = maths == "fast";
-        if (fast)
+        if (maths != "fast" && maths != "careful" && maths != "accurate")
+            throw std::invalid_argument("--maths must be fast, careful or accurate");
+        const bool careful = maths == "careful", fast = careful || maths == "fast";
+        if (fast && !careful) // careful maths loosens only its FP32 rays, by itself
             s = o::with_tolerance(s, 1e-6);
         const auto preset = take("effects", "natural");
         bool known = false;
@@ -117,24 +119,35 @@ int main(int argc, char **argv) {
             still.gas = r::GasDisk{.inner = s.settings.disk_inner, .outer = s.settings.disk_outer};
         else if (disk != "thin")
             throw std::invalid_argument("--gas must be thin or thick");
+        if (careful && still.gas)
+            throw std::invalid_argument("--maths careful cannot draw thick gas");
         if (!options.empty())
             throw std::invalid_argument("unknown option --" + options.begin()->first);
 
         r::check_still_path(out); // before the long part, not after it
         const auto precision = fast ? r::GpuTracer::Precision::fp32 : r::GpuTracer::Precision::fp64;
         r::GpuTracer tracer(fast ? GRAVASTAR_TRACE32_SPV : GRAVASTAR_TRACE64_SPV, {}, precision);
+        std::optional<r::GpuTracer> accurate;
+        if (careful)
+            accurate.emplace(GRAVASTAR_TRACE64_SPV);
         r::StillProgress progress;
-        std::cerr << "up to " << r::still_memory(still) / 1000000 << " MB of memory\n";
+        std::cerr << "up to " << r::still_memory(still, careful) / 1000000 << " MB of memory\n";
         r::StillPicture picture;
         {
             std::jthread report([&](std::stop_token stop) {
                 for (int tick = 0; !stop.stop_requested(); ++tick) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
-                    if (tick % 50 == 49)
-                        std::cerr << progress.done << " of " << progress.total << " rays\n";
+                    if (tick % 50 != 49)
+                        continue;
+                    if (progress.careful.risky > 0)
+                        std::cerr << progress.careful.redone << " of " << progress.careful.risky
+                                  << " careful rays\n";
+                    else
+                        std::cerr << progress.done + progress.careful.done << " of "
+                                  << progress.total << " rays\n";
                 }
             });
-            picture = r::render_still(tracer, still, progress);
+            picture = r::render_still(tracer, still, progress, accurate ? &*accurate : nullptr);
         }
         r::save_still(out, picture, still, scene_path.filename().string(), precision,
                       tracer.device().name);
@@ -142,7 +155,7 @@ int main(int argc, char **argv) {
         for (const auto n : picture.cost.fallback)
             fallback += n;
         std::cout << "saved " << out.string() << ": " << picture.width << 'x' << picture.height
-                  << " rays=" << picture.cost.rays << " seconds=" << picture.seconds
+                  << " rays=" << picture.cost.rays << " redone=" << picture.redone << " seconds=" << picture.seconds
                   << " gpu_s=" << picture.cost.gpu_milliseconds / 1000
                   << " light_s=" << picture.cost.light_seconds
                   << " retrace_s=" << picture.cost.fallback_seconds << " (" << fallback

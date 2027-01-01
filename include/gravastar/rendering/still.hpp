@@ -2,7 +2,7 @@
 #pragma once
 // High-quality pictures: many rays per pixel, any size (docs/LOOKS.md,
 // "Saving a picture"). Shared by the studio's Render button and gravastar_still.
-#include "gravastar/rendering/GpuTracer.hpp"
+#include "gravastar/rendering/careful.hpp"
 #include "gravastar/rendering/looks.hpp"
 #include <atomic>
 #include <filesystem>
@@ -41,16 +41,24 @@ struct Still {
 struct StillProgress {
     std::atomic<std::size_t> done{}, total{}; // rays; the total grows once edges are known
     std::atomic<bool> colouring{}, cancel{};
+    // Careful maths counts here instead: its FP32 rays make up `total`, and the
+    // slower FP64 rays have their own count.
+    CarefulProgress careful;
 };
 struct StillPicture {
     std::vector<std::uint32_t> pixels; // RGBA8; empty when cancelled
     int width{}, height{};
     double seconds{}, colour_seconds{};
     TraceCost cost;
+    std::size_t redone{}; // rays traced again, or only, in FP64 by careful maths
 };
-StillPicture render_still(GpuTracer &, const Still &, StillProgress &);
+// With `accurate`, careful maths: the first tracer must be FP32 and the second
+// FP64, the scene keeps its own tolerance, and the rays whose FP32 answer could
+// show are traced again in FP64 (docs/EDGE_STUDY.md). Not with thick gas, whose
+// FP32 errors are spread over the whole disk.
+StillPicture render_still(GpuTracer &, const Still &, StillProgress &, GpuTracer *accurate = nullptr);
 // Memory a still needs at its peak, in bytes.
-std::size_t still_memory(const Still &);
+std::size_t still_memory(const Still &, bool careful = false);
 // Throws unless FILE.png and its note can be written: the name ends in .png,
 // neither exists yet and the folder (made if missing) accepts files.
 void check_still_path(const std::filesystem::path &png);

@@ -43,12 +43,14 @@ struct RenderJob {
 struct StillJob {
     rendering::Still still; // its scene at the scene file's own tolerance
     Maths maths{Maths::accurate};
+    bool careful{};         // fast maths only: edges and stars redone in FP64
     std::string name;       // of the scene, for the note beside the picture
     std::filesystem::path png;
 };
 struct StillStatus {
     bool running{}, colouring{};
     std::size_t done{}, total{}; // rays; a few more are added once edges are known
+    std::size_t redone{}, risky{}; // careful maths: FP64 rays done, and found so far
     double seconds{};            // so far, or in all
     std::string message;         // what happened to the last picture
     bool failed{};
@@ -95,7 +97,8 @@ class ProgressiveRender final {
 
   private:
     void run(std::stop_token stop);
-    void make_still(const StillJob &job, rendering::GpuTracer &tracer);
+    void make_still(const StillJob &job, rendering::GpuTracer &tracer,
+                    rendering::GpuTracer *careful);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
     // Develops the light map and publishes it; false when the job is outdated.
     // `step` is the distance between finished samples: above 1, only those are

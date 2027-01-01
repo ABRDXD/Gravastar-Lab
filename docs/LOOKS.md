@@ -133,7 +133,9 @@ gravastar_still --out big.png --look blue --size 3840x2160 --rays 2
 maths, effects, and what is calculated and what is only for looks. A picture is
 never overwritten, and a cancelled one leaves no file. One that needs more
 memory than is free is refused before it starts: 4K with 16 rays per pixel needs
-9.5 GB. `gravastar_still` uses Accurate maths unless told otherwise; the studio
+9.5 GB. Maths can also be **careful**: fast maths, with the rays at edges and around
+stars redone in accurate maths ([how close it gets](EDGE_STUDY.md)). It can't
+draw thick gas. `gravastar_still` uses Accurate maths unless told otherwise; the studio
 starts with Fast and shows an estimate, because Accurate takes far longer on
 most cards.
 

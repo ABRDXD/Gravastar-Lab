@@ -24,5 +24,6 @@ std::vector<std::uint32_t> risky_light(const LightMap &, Look, const LightRule &
 CarefulResult trace_careful_light(GpuTracer &fast, GpuTracer &accurate, const optics::Scene &scene,
                                   Look look, LightMap &map, const CarefulRule &rule = {},
                                   const LightRule &light = {},
-                                  const std::atomic<bool> *cancel = nullptr);
+                                  const std::atomic<bool> *cancel = nullptr,
+                                  CarefulProgress *progress = nullptr);
 } // namespace gravastar::rendering

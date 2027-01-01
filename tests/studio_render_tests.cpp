@@ -105,6 +105,24 @@ int main() {
         wait(saved, "the second picture hangs");
         require(render.still_status().failed && fs::last_write_time(job.png) == time,
                 "a picture must never be overwritten");
+        // Careful maths says so, and cannot draw thick gas.
+        auto careful = job;
+        careful.careful = true;
+        careful.png = folder / "careful.png";
+        render.start_still(careful);
+        wait(saved, "the careful picture was never saved");
+        require(!render.still_status().failed, render.still_status().message.c_str());
+        std::ifstream careful_file(folder / "careful.json");
+        const auto careful_note = gravastar::tools::Json::parse(careful_file);
+        require(careful_note.at("rays_redone") > 0 &&
+                    careful_note.at("maths").get<std::string>().starts_with("careful") &&
+                    careful_note.at("tolerance") == scene.settings.relative_tolerance,
+                "the note must say that rays were redone");
+        careful.png = folder / "gas.png";
+        careful.still.gas = gravastar::rendering::GasDisk{};
+        render.start_still(careful);
+        wait(saved, "thick gas hangs");
+        require(render.still_status().failed && !fs::exists(careful.png), "thick gas is refused");
         job.png = folder / "cancelled.png";
         job.still.width = 1920;
         job.still.height = 1080;

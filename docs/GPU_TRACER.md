@@ -243,5 +243,5 @@ No nonterminal events (shell joins) on the GPU; they never affect a path. The FP
 the per-pixel gate above. Since Phase F, the CPU fallback runs on every
 hardware thread; the timings above predate that. One GPU, one driver.
 
-Tracing in FP32 and re-tracing only risky pixels in FP64 is measured, but not
-yet used, in [the edge study](EDGE_STUDY.md).
+Tracing in FP32 and re-tracing only risky pixels in FP64 is a choice for saved
+pictures, measured in [the edge study](EDGE_STUDY.md).

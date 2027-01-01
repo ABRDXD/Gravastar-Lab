@@ -317,7 +317,23 @@ std::filesystem::path picture_path(rendering::Look look) {
            ("gravastar-" + std::string(rendering::look_key(look)) + "-" + text.data() + ".png");
 }
 
-PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
+// Seconds for a picture of `rays` rays, or 0 when it can't be known yet.
+static double picture_seconds(const PictureChoice &c, double rays) {
+    const double fast = c.seconds_per_ray[std::size_t(Maths::fast)],
+                 accurate = c.seconds_per_ray[std::size_t(Maths::accurate)];
+    // Smoothing edges adds rays, about one in twelve.
+    if (!c.careful || c.maths != Maths::fast)
+        return 1.08 * (c.maths == Maths::fast ? fast : accurate) * rays;
+    if (!(fast > 0 && accurate > 0))
+        return 0;
+    // Measured (docs/EDGE_STUDY.md): almost 20% of half a million rays are
+    // redone, and the share halves when the picture has four times as many.
+    // They are the slow ones, about twice the usual FP64 ray with their checks.
+    const double redone = .2 * std::sqrt(518400 * std::max(rays, 518400.));
+    return 1.25 * fast * rays + 2 * accurate * redone;
+}
+
+PictureAction picture_panel(PictureChoice &c, const StillStatus &st, bool thick_gas) {
     auto action = PictureAction::none;
     place(Side::left, 712, 360, 226, false); // never hide the Render button
     ImGui::Begin("Save a picture");
@@ -326,18 +342,23 @@ PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
     ImGui::Combo("Size", &c.size, sizes, 3);
     const char *rays[] = {"1 (rough)", "4 (smooth)", "9 (very smooth)", "16 (slowest)"};
     ImGui::Combo("Rays per pixel", &c.rays, rays, 4);
-    int maths = c.maths == Maths::fast ? 0 : 1;
-    const char *names[] = {"Fast (FP32)", "Accurate (FP64)"};
-    if (ImGui::Combo("Maths##picture", &maths, names, 2))
-        c.maths = maths == 0 ? Maths::fast : Maths::accurate;
+    int maths = c.maths == Maths::accurate ? 2 : c.careful ? 1 : 0;
+    const char *names[] = {"Fast (FP32)", "Fast, edges and stars redone", "Accurate (FP64)"};
+    if (ImGui::Combo("Maths##picture", &maths, names, 3)) {
+        c.maths = maths == 2 ? Maths::accurate : Maths::fast;
+        c.careful = maths == 1;
+    }
+    const bool careful = maths == 1;
     ImGui::EndDisabled();
     if (st.running) {
-        ImGui::ProgressBar(st.total ? float(double(st.done) / double(st.total)) : 0.F);
+        const bool redoing = st.risky > 0;
+        const auto done = redoing ? st.redone : st.done, total = redoing ? st.risky : st.total;
+        ImGui::ProgressBar(total ? float(double(done) / double(total)) : 0.F);
         if (st.colouring)
             ImGui::Text("Colouring and saving, %s so far", duration_text(st.seconds).c_str());
         else
-            ImGui::Text("%zu of %zu rays, %s so far", st.done, st.total,
-                        duration_text(st.seconds).c_str());
+            ImGui::Text(redoing ? "Redoing %zu of %zu rays, %s so far" : "%zu of %zu rays, %s so far",
+                        done, total, duration_text(st.seconds).c_str());
         if (ImGui::Button("Cancel"))
             action = PictureAction::cancel;
         ImGui::SameLine();
@@ -345,15 +366,21 @@ PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
     } else {
         const auto size = picture_size(c);
         const int n = picture_rays(c);
-        const double each = c.seconds_per_ray[std::size_t(c.maths)];
-        // Smoothing edges adds rays, about one in twelve.
-        if (each > 0)
+        const double seconds = picture_seconds(c, double(size[0]) * size[1] * n * n);
+        const bool refused = careful && thick_gas;
+        if (refused)
+            ImGui::TextUnformatted("Thick gas needs Fast or Accurate.");
+        else if (seconds > 0)
             ImGui::Text("Up to about %s on this computer",
-                        duration_text(1.08 * each * size[0] * size[1] * n * n).c_str());
+                        duration_text(seconds).c_str());
+        else if (careful)
+            ImGui::TextUnformatted("No time yet: view it in Fast, then Accurate.");
         else
             ImGui::TextUnformatted("Show the view in this maths once to get a time.");
+        ImGui::BeginDisabled(refused);
         if (ImGui::Button("Render picture"))
             action = PictureAction::render;
+        ImGui::EndDisabled();
         if (!st.message.empty()) {
             ImGui::PushStyleColor(ImGuiCol_Text, st.failed ? ImVec4(1, .4F, .4F, 1)
                                                            : ImVec4(.5F, 1, .5F, 1));

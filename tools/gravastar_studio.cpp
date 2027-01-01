@@ -719,13 +719,14 @@ int main(int argc, char **argv) {
                                 (st.seconds - st.preparation_milliseconds / 1000) /
                                 double(st.rays_done + st.edge_rays);
                         }
-                        switch (gravastar::studio::picture_panel(picture, render->still_status())) {
+                        switch (gravastar::studio::picture_panel(picture, render->still_status(),
+                                                                 current_gas().has_value())) {
                         case gravastar::studio::PictureAction::render: {
                             const auto size = gravastar::studio::picture_size(picture);
                             render->start_still({{current_scene(), look, effects, size[0], size[1],
                                                   gravastar::studio::picture_rays(picture),
                                                   current_gas()},
-                                                 picture.maths,
+                                                 picture.maths, picture.careful,
                                                  scene_path.filename().string(),
                                                  gravastar::studio::picture_path(look)});
                             break;

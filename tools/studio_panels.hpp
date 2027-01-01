@@ -58,10 +58,11 @@ bool effects_panel(rendering::Look, rendering::Effects &);
 struct PictureChoice {
     int size{}, rays{1};            // into the panel's lists
     Maths maths{Maths::fast};
+    bool careful{};                 // with fast maths: edges and stars redone in FP64
     std::array<double, 2> seconds_per_ray{}; // measured, by Maths; 0: not yet
 };
 enum class PictureAction { none, render, cancel };
-PictureAction picture_panel(PictureChoice &, const StillStatus &);
+PictureAction picture_panel(PictureChoice &, const StillStatus &, bool thick_gas);
 std::array<int, 2> picture_size(const PictureChoice &);
 int picture_rays(const PictureChoice &); // per side of a pixel
 // gravastar-gold-20270101-071500.png in rendering::picture_folder().
