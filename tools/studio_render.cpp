@@ -131,6 +131,9 @@ void ProgressiveRender::start_still(StillJob job) {
     still_status_.running = true;
     still_progress_.done = 0;
     still_progress_.total = 0;
+    still_progress_.careful.done = 0;
+    still_progress_.careful.redone = 0;
+    still_progress_.careful.risky = 0;
     still_progress_.colouring = false;
     still_progress_.cancel = false;
     still_begin_ = std::chrono::steady_clock::now();
@@ -144,7 +147,9 @@ StillStatus ProgressiveRender::still_status() const {
     std::lock_guard lock(mutex_);
     auto out = still_status_;
     if (out.running) {
-        out.done = still_progress_.done;
+        out.done = still_progress_.done + still_progress_.careful.done;
+        out.redone = still_progress_.careful.redone;
+        out.risky = still_progress_.careful.risky;
         out.total = still_progress_.total;
         out.colouring = still_progress_.colouring;
         out.seconds =
@@ -153,11 +158,13 @@ StillStatus ProgressiveRender::still_status() const {
     return out;
 }
 
-void ProgressiveRender::make_still(const StillJob &job, rendering::GpuTracer &tracer) {
+void ProgressiveRender::make_still(const StillJob &job, rendering::GpuTracer &tracer,
+                                   rendering::GpuTracer *careful) {
     auto still = job.still;
-    still.scene = with_maths(still.scene, job.maths);
+    if (!careful) // careful maths loosens only its FP32 rays, by itself
+        still.scene = with_maths(still.scene, job.maths);
     rendering::check_still_path(job.png); // before the long part, not after it
-    const auto picture = rendering::render_still(tracer, still, still_progress_);
+    const auto picture = rendering::render_still(tracer, still, still_progress_, careful);
     std::string message = "Cancelled. No picture was saved.";
     if (!picture.pixels.empty()) {
         rendering::save_still(job.png, picture, still, job.name, tracer.precision(),
@@ -218,7 +225,9 @@ void ProgressiveRender::run(std::stop_token stop) {
                 lock.unlock();
                 std::string error;
                 try {
-                    make_still(still, tracer_for(still.maths));
+                    const bool careful = still.careful && still.maths == Maths::fast;
+                    make_still(still, tracer_for(still.maths),
+                               careful ? &tracer_for(Maths::accurate) : nullptr);
                 } catch (const std::exception &e) {
                     error = e.what();
                 }

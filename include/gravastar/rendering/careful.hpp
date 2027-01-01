@@ -46,11 +46,17 @@ using RaySink = std::function<void(std::size_t index, const optics::Frame &camer
 // rule asked for. Asked again after each round until it names no new ray; rays
 // already redone are skipped.
 using MoreRays = std::function<std::vector<std::uint32_t>()>;
+// Counts for a progress bar, readable from another thread.
+struct CarefulProgress {
+    std::atomic<std::size_t> done{};             // FP32 rays
+    std::atomic<std::size_t> redone{}, risky{}; // FP64 rays; `risky` grows with each round
+};
 // Traces one ray per pixel of `scene` at its own width and height. For several
 // rays per pixel, pass a scene that many times wider and taller. `fast` must be
 // an FP32 tracer and `accurate` an FP64 one; FP64 rays use the scene's tolerance.
 CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const optics::Scene &scene,
                             const RaySink &sink, const CarefulRule &rule = {},
-                            const std::atomic<bool> *cancel = nullptr, const MoreRays &more = {});
+                            const std::atomic<bool> *cancel = nullptr, const MoreRays &more = {},
+                            CarefulProgress *progress = nullptr);
 inline constexpr double careful_fast_tolerance = 1e-6; // FP32 pass (docs/GPU_TRACER.md)
 } // namespace gravastar::rendering

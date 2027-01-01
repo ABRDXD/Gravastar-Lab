@@ -14,8 +14,10 @@ of them: 0 pixels in gold and blue and 1 in glass, for 8 to 11% of the FP64
 work. It is not perfect from every camera, so this improves Fast pictures, and
 Accurate pictures keep FP64 for every ray. The reusable forms are
 `rendering::trace_careful` (`rendering/careful.hpp`) and, for the looks,
-`rendering::trace_careful_light` (`rendering/careful_looks.hpp`). Nothing in the
-studio or the recorder uses them yet.
+`rendering::trace_careful_light` (`rendering/careful_looks.hpp`). The
+studio's Render button and `gravastar_still` offer it as a third kind of maths
+for saved pictures ("Saved pictures" below). The live view and the recorder do
+not use it.
 
 ## The rule
 
@@ -137,6 +139,37 @@ by more than 8 levels in gold or glass. At 640×360 it took 16 to 17% of the FP6
 work: small pictures have more stars and edges per ray. Nobody has watched a
 video of it.
 
+## Saved pictures
+
+`render_still()` takes an FP64 tracer for careful maths. Every ray of the grid
+goes through `trace_careful_light`. The extra rays at edges, four per edge ray,
+go straight to FP64. Scored against the same picture with every ray in FP64,
+4 rays per pixel, natural effects unless stated, on llvmpipe:
+
+| Picture | Fast: pixels over 8 levels (worst) | Careful (worst) | Rays in FP64 | Seconds fast / careful / accurate |
+| --- | ---: | ---: | ---: | ---: |
+| gold 1920×1080 | 152 (53) | 0 (6) | 4.5% | 79 / 118 / 340 |
+| glass 1920×1080 | 365 (121) | 0 (5) | 3.0% | 44 / 68 / 199 |
+| glass 960×540 | 62 (49) | 0 (2) | 5.4% | 11 / 18 / 53 |
+| gold 960×540, cinematic effects | 89 (55) | 16 (29) | 8.8% | 10 / 20 / 46 |
+
+The seconds come from a software GPU, shared with other work for the large gold
+picture. They say nothing about a real card, where FP64 costs far more: on an
+RTX 3050 expect most of the time to go into the FP64 rays.
+
+- **Edge rays.** Leaving them in FP32 kept 5 of 5 wrong pixels in a small gold
+  picture. Redoing only edge pixels whose four rays disagree left 1 at 960×540
+  with one ray per pixel; sending all of them to FP64 left 0.
+- **Cinematic effects** keep a few wrong pixels. The sparks amplify small
+  errors in where a ray hits the disk. Also redoing sharp detail on the disk
+  took 2.4 times the FP64 rays and still left 6, so it was not kept.
+- **Thick gas is refused.** Its FP32 errors are spread over the whole disk: with
+  36% of the rays redone, a 480×270 gold picture still had 888 pixels over 8
+  levels, against 1,497 in Fast.
+- The studio's time estimate assumes that 20% of half a million rays are redone,
+  that the share halves for four times as many rays, and that each costs twice
+  an average FP64 ray. Measured shares stay just below that.
+
 ## Speed on an RTX 3050
 
 `gravastar_edge_study --timing` at commit dc5026b, 1920×1080, RTX 3050 6GB
@@ -178,8 +211,8 @@ likely cause. `setup_s` now shows it.
 - "FP64 work" is the share of right-hand-side calls, not of time. The FP32 pass
   comes on top.
 - The first table is one ray per pixel in the plain colours, with cameras
-  between r = 6.5 and 8. The looks were measured without their extra edge rays,
-  effects or thick gas.
+  between r = 6.5 and 8. The light rule's own tables leave out the extra edge
+  rays and the effects; "Saved pictures" includes them.
 - The light rule has not been timed on the RTX 3050. It costs more FP64 work than
   the edge rule timed above.
 - Two scenes. A new scene or a farther camera needs its own run.

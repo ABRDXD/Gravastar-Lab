@@ -2,6 +2,7 @@
 // Fast maths with careful edges: the rule on hand-made grids, then a real
 // image against full FP64.
 #include "gravastar/rendering/careful_looks.hpp"
+#include "gravastar/rendering/still.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -161,6 +162,42 @@ void light_test() {
     require(r::trace_careful_light(fast, accurate, s, look, light, {}, {}, &stop).cancelled,
             "cancel is reported");
 }
+// A saved picture with 4 rays per pixel and extra ones at edges.
+void still_test() {
+    std::ifstream in(GRAVASTAR_SOURCE_ROOT "/benchmarks/optics_keplerian_stars_v1.json");
+    r::Still still;
+    still.look = r::Look::glass;
+    still.scene = r::look_view(o::parse_scene(gravastar::tools::Json::parse(in)), still.look);
+    still.width = 320;
+    still.height = 180;
+    r::GpuTracer fast(GRAVASTAR_TRACE32_SPV, {}, r::GpuTracer::Precision::fp32);
+    r::GpuTracer accurate(GRAVASTAR_TRACE64_SPV);
+    r::StillProgress progress;
+    const auto truth = r::render_still(accurate, still, progress).pixels;
+    auto wrong = [&](const r::StillPicture &picture) {
+        require(picture.pixels.size() == truth.size(), "the picture is complete");
+        int count = 0;
+        for (std::size_t i = 0; i < truth.size(); ++i) {
+            int d = 0;
+            for (int c = 0; c < 24; c += 8)
+                d = std::max(d, std::abs(int(picture.pixels[i] >> c & 255U) - int(truth[i] >> c & 255U)));
+            count += d > 8;
+        }
+        return count;
+    };
+    const auto careful = r::render_still(fast, still, progress, &accurate);
+    require(progress.careful.redone == careful.redone && progress.careful.risky == careful.redone &&
+                progress.careful.done == progress.total,
+            "the progress adds up");
+    auto loose = still;
+    loose.scene = o::with_tolerance(loose.scene, r::careful_fast_tolerance);
+    const int before = wrong(r::render_still(fast, loose, progress)), after = wrong(careful);
+    std::cout << "glass picture 320x180x4: pixels over 8 levels " << before << " -> " << after
+              << ", redone " << careful.redone << " of " << careful.cost.rays << '\n';
+    require(before > 0 && after == 0, "a careful picture has no clearly wrong pixel");
+    progress.cancel = true;
+    require(r::render_still(fast, still, progress, &accurate).pixels.empty(), "cancel leaves no picture");
+}
 } // namespace
 int main() {
     try {
@@ -168,6 +205,7 @@ int main() {
         image_test();
         light_rule_tests();
         light_test();
+        still_test();
         std::cout << "PASS: fast maths with careful edges\n";
         return 0;
     } catch (const std::exception &e) {

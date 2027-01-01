@@ -575,7 +575,7 @@ if(GRAVASTAR_DESKTOP)
         set_tests_properties(gpu_precision PROPERTIES TIMEOUT 300 LABELS desktop)
         # FP32 with careful FP64 edges against full FP64 (docs/EDGE_STUDY.md).
         add_executable(gravastar_careful_tests tests/careful_tests.cpp)
-        target_link_libraries(gravastar_careful_tests PRIVATE gravastar_careful_looks)
+        target_link_libraries(gravastar_careful_tests PRIVATE gravastar_stills)
         target_compile_definitions(gravastar_careful_tests PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"

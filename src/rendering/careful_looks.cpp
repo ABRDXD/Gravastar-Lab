@@ -72,8 +72,11 @@ std::vector<std::uint32_t> risky_light(const LightMap &map, Look look, const Lig
     for (const auto i : star_rays(map, look, rule.faintest_star))
         risky[i] = 1;
 
-    // Sharp detail in the sky itself.
-    const auto image = develop(map, look, {.stars = false});
+    // Sharp detail in the sky itself. Without effects: the glow only softens
+    // it, and at several rays per pixel would take more memory than the map.
+    Effects none;
+    none.on = false;
+    const auto image = develop(map, look, {.stars = false, .effects = none});
     auto apart = [&](std::size_t a, std::size_t b) {
         if (map.samples[a].kind != Kind::sky && map.samples[b].kind != Kind::sky)
             return;
@@ -102,7 +105,8 @@ std::vector<std::uint32_t> risky_light(const LightMap &map, Look look, const Lig
 
 CarefulResult trace_careful_light(GpuTracer &fast, GpuTracer &accurate, const optics::Scene &scene,
                                   Look look, LightMap &map, const CarefulRule &rule,
-                                  const LightRule &light, const std::atomic<bool> *cancel) {
+                                  const LightRule &light, const std::atomic<bool> *cancel,
+                                  CarefulProgress *progress) {
     map = make_light_map(scene);
     return trace_careful(
         fast, accurate, scene,
@@ -110,6 +114,6 @@ CarefulResult trace_careful_light(GpuTracer &fast, GpuTracer &accurate, const op
             const optics::Trace &trace) {
             map.samples[i] = light_sample(scene, camera, initial, trace);
         },
-        rule, cancel, [&] { return risky_light(map, look, light); });
+        rule, cancel, [&] { return risky_light(map, look, light); }, progress);
 }
 } // namespace gravastar::rendering

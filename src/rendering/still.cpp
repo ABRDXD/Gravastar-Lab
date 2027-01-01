@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gravastar/rendering/still.hpp"
 #include "gravastar/recording/image_io.hpp"
+#include "gravastar/rendering/careful_looks.hpp"
 #include "gravastar/tools/artifacts.hpp"
 #include "image_math.hpp"
 #include <chrono>
@@ -92,12 +93,13 @@ bool trace_light(GpuTracer &tracer, const o::Scene &s, const GasDisk *gas,
     return true;
 }
 
-std::size_t still_memory(const Still &still) {
+std::size_t still_memory(const Still &still, bool careful) {
     const auto pixels = std::size_t(still.width) * std::size_t(still.height);
     const auto rays = pixels * std::size_t(still.rays * still.rays);
     // One map with room for edge rays, its light, then the glow layers.
     return rays * (sizeof(LightSample) + (still.gas ? sizeof(GasSample) : 0)) * 5 / 4 +
-           rays * (sizeof(LinearColour) + sizeof(float)) + pixels * 90;
+           rays * (sizeof(LinearColour) + sizeof(float)) + pixels * 90 +
+           (careful ? rays * (sizeof(RayMark) + 8) : 0); // what tells which rays to redo
 }
 
 namespace {
@@ -111,12 +113,13 @@ std::size_t free_memory() {
 }
 } // namespace
 
-StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &progress) {
+StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &progress,
+                          GpuTracer *accurate) {
     if (still.rays < 1 || still.rays > 8 || still.width < 16 || still.height < 16 ||
         still.width > 16384 || still.height > 16384)
         throw std::invalid_argument("a picture needs 16 to 16384 pixels per side and 1 to 8 rays per side");
     // Running out halfway would take the whole desktop down with it.
-    if (const auto have = free_memory(), need = still_memory(still); have > 0 && need > have / 10 * 9) {
+    if (const auto have = free_memory(), need = still_memory(still, accurate != nullptr); have > 0 && need > have / 10 * 9) {
         auto gigabytes = [](std::size_t bytes) {
             return std::to_string(bytes / 1000000000) + "." +
                    std::to_string(bytes / 100000000 % 10) + " GB";
@@ -125,6 +128,11 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
                                  gigabytes(have) +
                                  " is free. Choose a smaller size or fewer rays per pixel.");
     }
+    if (accurate && (tracer.precision() != GpuTracer::Precision::fp32 ||
+                     accurate->precision() != GpuTracer::Precision::fp64))
+        throw std::invalid_argument("careful maths needs an FP32 and an FP64 tracer, in that order");
+    if (accurate && still.gas)
+        throw std::invalid_argument("careful maths cannot draw thick gas; use fast or accurate maths");
     const auto begin = std::chrono::steady_clock::now();
     StillPicture out;
     out.width = still.width;
@@ -145,43 +153,61 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
     const bool plain = still.look == Look::plain;
     progress.total = map.samples.size();
     progress.done = 0;
-    const std::size_t part = 4 * batch_size(tracer.precision());
+    progress.careful.done = progress.careful.redone = progress.careful.risky = 0;
     std::vector<std::array<int, 2>> pixels;
     // Traces rays [0, count), where pixel_of(i) is the pixel of `scene`.
-    auto run = [&](const o::Scene &scene, std::size_t count, auto pixel_of, LightSample *samples,
-                   GasSample *gas_samples) {
+    auto run = [&](GpuTracer &with, const o::Scene &scene, std::size_t count, auto pixel_of,
+                   LightSample *samples, GasSample *gas_samples, std::atomic<std::size_t> &done) {
+        const std::size_t part = 4 * batch_size(with.precision());
         for (std::size_t first = 0; first < count; first += part) {
             pixels.resize(std::min(part, count - first));
             for (std::size_t i = 0; i < pixels.size(); ++i)
                 pixels[i] = pixel_of(first + i);
-            if (!trace_light(tracer, scene, gas, pixels, samples + first,
+            if (!trace_light(with, scene, gas, pixels, samples + first,
                              gas ? gas_samples + first : nullptr, &progress.cancel, out.cost))
                 return false;
-            progress.done += pixels.size();
+            done += pixels.size();
         }
         return true;
     };
     const auto w = std::size_t(s.width);
-    if (!run(s, map.samples.size(),
-             [&](std::size_t i) { return std::array{int(i % w), int(i / w)}; }, map.samples.data(),
-             map.gas.data()))
+    if (accurate) {
+        const auto r = trace_careful_light(tracer, *accurate, s, still.look, map, {}, {},
+                                           &progress.cancel, &progress.careful);
+        if (r.cancelled)
+            return out;
+        out.redone = r.redone;
+        out.cost.rays += r.rays;
+        out.cost.gpu_milliseconds += r.fast_gpu_milliseconds + r.careful_gpu_milliseconds;
+        out.cost.preparation_milliseconds += r.preparation_milliseconds;
+        for (std::size_t k = 0; k < r.fallback.size(); ++k)
+            out.cost.fallback[k] += r.fallback[k];
+    } else if (!run(tracer, s, map.samples.size(),
+                    [&](std::size_t i) { return std::array{int(i % w), int(i / w)}; },
+                    map.samples.data(), map.gas.data(), progress.done)) {
         return out;
+    }
     if (!plain) {
         map.edges = find_edges(map);
         map.edge_samples.resize(4 * map.edges.size());
         if (gas)
             map.edge_gas.resize(map.edge_samples.size());
-        progress.total += map.edge_samples.size();
+        // Careful maths takes these straight to FP64: being at an edge, they
+        // are the ones FP32 is most likely to get wrong.
+        if (accurate)
+            out.redone += map.edge_samples.size();
+        (accurate ? progress.careful.risky : progress.total) += map.edge_samples.size();
         // Pixel (2x+i, 2y+j) of a scene twice the size is a quarter point of (x, y).
         auto fine = s;
         fine.width *= 2;
         fine.height *= 2;
-        if (!run(fine, map.edge_samples.size(),
+        if (!run(accurate ? *accurate : tracer, fine, map.edge_samples.size(),
                  [&](std::size_t i) {
                      const std::size_t e = map.edges[i / 4], j = i % 4;
                      return std::array{int(2 * (e % w) + (j & 1)), int(2 * (e / w) + (j >> 1))};
                  },
-                 map.edge_samples.data(), map.edge_gas.data()))
+                 map.edge_samples.data(), map.edge_gas.data(),
+                 accurate ? progress.careful.redone : progress.done))
             return out;
     }
     progress.colouring = true;
@@ -270,12 +296,18 @@ void save_still(const std::filesystem::path &png, const StillPicture &picture, c
         {"look", look_key(still.look)},
         {"effects", effects},
         {"gas", nullptr},
-        {"maths", precision == GpuTracer::Precision::fp64 ? "accurate (64-bit)" : "fast (32-bit)"},
+        {"maths", precision == GpuTracer::Precision::fp64 ? "accurate (64-bit)"
+                  : picture.redone > 0 ? "careful (32-bit, edges and stars redone in 64-bit)"
+                                       : "fast (32-bit)"},
         {"tolerance", s.settings.relative_tolerance},
         {"width", picture.width}, {"height", picture.height},
         {"rays_per_pixel", still.rays * still.rays}, {"rays", picture.cost.rays},
         {"seconds", picture.seconds}, {"gpu_seconds", picture.cost.gpu_milliseconds / 1000},
         {"device", device}};
+    if (picture.redone > 0) {
+        j["rays_redone"] = picture.redone;
+        j["fast_tolerance"] = careful_fast_tolerance; // the redone rays used "tolerance"
+    }
     if (still.gas)
         j["gas"] = {{"inner", still.gas->inner}, {"outer", still.gas->outer},
                     {"thickness", still.gas->thickness}, {"depth", still.gas->depth},
