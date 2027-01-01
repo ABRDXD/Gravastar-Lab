@@ -39,6 +39,8 @@ The studio always shows these labels in a strip at the bottom.
   magnification = image area / sky area. The cap (60) is a display choice,
   because magnification diverges on caustics. Where neighbouring rays land more
   than about 0.2 rad apart the map is not resolved and stars are left out.
+  Stars fade in over the outer 2% of the picture, or a bright one crossing the
+  border of a film would flash for a single frame.
 - **Clouds and streaks** are value noise. Detail finer than a pixel fades out.
   The streaks are wound up by the real orbital speeds: gas further in has run
   ahead, so they trail behind the rotation. The `looks` test checks the side.

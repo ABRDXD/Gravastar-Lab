@@ -712,13 +712,18 @@ std::vector<LinearColour> light_image(const LightMap &map, Look look, DevelopOpt
                 const double dx = cx - 4 + j % 9 - s.x, dy = cy - 4 + j / 9 - s.y;
                 total += weight[std::size_t(j)] = std::exp(-(dx * dx + dy * dy) / (2 * sigma * sigma));
             }
+            // Fades in over the outer 2% of the picture. In a film a bright star
+            // crossing the border would otherwise flash for a single frame.
+            const double inside = std::clamp(
+                std::min({s.x, s.y, w - 1 - s.x, h - 1 - s.y}) / (.02 * h), 0.0, 1.0);
+            const float fade = float(inside * inside * (3 - 2 * inside));
             const auto c = glow(float(s.temperature));
             for (int j = 0; j < 81; ++j) {
                 const int x = cx - 4 + j % 9, y = cy - 4 + j / 9;
                 if (x < 0 || y < 0 || x >= w || y >= h)
                     continue;
                 const std::size_t i = std::size_t(y) * w + x;
-                const float f = float(s.flux * weight[std::size_t(j)] / total) * gain * sky_part[i];
+                const float f = float(s.flux * weight[std::size_t(j)] / total) * gain * fade * sky_part[i];
                 for (std::size_t k = 0; k < 3; ++k)
                     light[i][k] += c[k] * f;
             }
