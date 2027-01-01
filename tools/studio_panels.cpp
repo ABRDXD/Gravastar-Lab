@@ -54,8 +54,12 @@ std::vector<SceneEntry> list_scenes(const std::filesystem::path &benchmarks) {
     return out;
 }
 
+bool shows_gas(rendering::Look look) {
+    return look == rendering::Look::gold || look == rendering::Look::blue;
+}
+
 void label_strip(const o::Scene &s, rendering::Look look, const rendering::Effects &effects,
-                 bool fast_maths) {
+                 bool thick_gas, bool fast_maths) {
     const auto *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Size.y - 8), ImGuiCond_Always,
                             ImVec2(.5F, 1.F));
@@ -74,6 +78,9 @@ void label_strip(const o::Scene &s, rendering::Look look, const rendering::Effec
     else
         ImGui::TextUnformatted("Our choice: the disk's size and speed.");
     ImGui::TextUnformatted(std::string(rendering::look_label(look)).c_str());
+    if (thick_gas)
+        ImGui::TextUnformatted("Gas: its glow and shade along each light path are calculated; its "
+                               "shape and clumps are invented.");
     const bool film = look != rendering::Look::plain && look != rendering::Look::radio &&
                       effects.on && effects != rendering::Effects{};
     if (film)

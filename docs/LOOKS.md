@@ -72,6 +72,34 @@ effects existed. Off removes the glow too. Cinematic is a strong preset.
 "Low, tilted camera" puts the camera at r = 24, theta = 84.3 deg, turned 9 deg,
 with a disk from 3 to 16. Rays are traced for that camera; it is not a crop.
 
+## Thick gas
+
+"Thick gas" in Gold disk and Blue-hot disk (`--gas thick`) replaces the flat
+disk with gas that has height. The same light paths are traced, and along each
+one the tracer adds up
+
+    I = sum of g^4 S (1 - e^(-dtau)) e^(-tau),   dtau = opacity * density * (distance seen by the gas)
+
+so the gas glows, and it hides what lies behind it.
+
+- **Calculated:** that sum along the bent path, and the redshift g of gas on
+  circular Kerr orbits at each point (also used above and below the midplane,
+  which is an approximation for thin disks).
+- **Invented:** where the gas sits, how thick, clumpy, opaque and bright it is.
+- **Left out:** gas lighting other gas (scattering), and its self-gravity and
+  pressure. The gas never changes a light path.
+
+Values: height 0.035 of the radius, samples every 0.05 along the path, each ray
+starting at its own fixed offset so that steps show as fine grain, not bands.
+The GPU build is `shaders/gravastar_gas.glsl`; rays redone on the CPU use its
+twin, `src/rendering/gas.cpp`.
+
+Measured on llvmpipe, gold, low camera, Fast, 1280x720: 14.0 s against 8.2 s
+with the flat disk (GPU part 9.3 s against 4.1 s). Test `gas_gpu_vs_cpu`, 1,296
+rays in FP64: GPU and CPU gas light differ by 1.2e-4 at the 99th percentile and
+0.012 at most, where the brightest ray has 9.6. At the midplane the gas redshift
+matches the flat disk's, from separate code, within 0.2% for 95% of rays.
+
 ## Saving a picture
 
 The studio's **Render picture** button and `gravastar_still` make the same
@@ -155,6 +183,8 @@ slider changes the image, never the light data, and nothing when switched off;
 the tilted and shifted camera.
 `studio_render_drag`: saved pictures, cancel, and effects without new rays.
 `still_tool`: one small picture from the command line.
+`gas_gpu_vs_cpu`: thick gas on the GPU against the CPU, against the flat disk's
+redshift, invisible without opacity, and no light path changed.
 `vulkan_studio_render_smoke_look`: the studio lifecycle in gold, then a look
 change that must not trace again.
 

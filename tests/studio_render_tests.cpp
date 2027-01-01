@@ -82,7 +82,7 @@ int main() {
         };
         auto saved = [&] { return !render.still_status().running; };
         gs::StillJob job;
-        job.still = {scene, Look::gold, {}, 96, 54, 2};
+        job.still = {scene, Look::gold, {}, 96, 54, 2, {}};
         job.maths = gs::Maths::fast;
         job.name = "test";
         job.png = folder / "picture.png";
@@ -125,6 +125,29 @@ int main() {
                                         gravastar::rendering::EffectPreset::cinematic));
         wait([&] { return render.fetch(view, width, height) && view != before; }, "effects do nothing");
         require(render.status().gpu_milliseconds == rays, "effects must not trace rays");
+        // Thick gas: another picture from other rays, and recoloured like any other.
+        auto low = gravastar::rendering::low_shot(
+            gravastar::rendering::look_view(scene, Look::gold));
+        low.width = 128;
+        low.height = 72;
+        auto finished_view = [&](gs::RenderJob view_job) {
+            const auto old = render.status().generation;
+            render.start(std::move(view_job));
+            wait([&] { return render.status().generation > old && render.status().finished; },
+                 "a view never finished");
+            require(render.status().error.empty(), render.status().error.c_str());
+            while (render.fetch(view, width, height)) {
+            }
+            return view;
+        };
+        const auto thin = finished_view({low, gs::Maths::fast, "thin", Look::gold});
+        const gravastar::rendering::GasDisk gas{.inner = low.settings.disk_inner,
+                                                .outer = low.settings.disk_outer};
+        const auto thick = finished_view({low, gs::Maths::fast, "gas", Look::gold, {}, gas});
+        require(thick != thin, "gas must show");
+        require(render.status().unresolved == 0, "gas must not stop rays");
+        render.set_look(Look::blue);
+        wait([&] { return render.fetch(view, width, height) && view != thick; }, "gas in blue");
         fs::remove_all(folder);
         std::cout << "PASS: pictures keep coming during a drag; pictures are saved, cancelled and "
                      "never overwritten\n";

@@ -42,7 +42,7 @@ pixel.
 | --- | --- |
 | GravastarLab studio | Device, window extent, frame rate and an ImPlot frame-time plot |
 | Render | Scene preset, maths setting, resolution (96–1080 rows at the scene's aspect), Restart, progress, refinement level, GPU time, CPU time by part, CPU re-trace counts by reason, rays that ended without an answer; the orbit camera (r, theta, phi), Reset camera, bookmarks |
-| Look (in Render) | Gold disk, Glass lens, Blue-hot disk, Radio telescope or Plain ([LOOKS.md](LOOKS.md)); a strip at the bottom always names the look, the maths and what is only for looks. "Low, tilted camera" shows the look from close to the disk |
+| Look (in Render) | Gold disk, Glass lens, Blue-hot disk, Radio telescope or Plain ([LOOKS.md](LOOKS.md)); a strip at the bottom always names the look, the maths and what is only for looks. "Low, tilted camera" shows the look from close to the disk. "Thick gas" gives the disk real depth in gold and blue; it takes about twice as long |
 | Save a picture | Size (1080p, 1440p or 4K), rays per pixel, maths and a time estimate from the views finished so far; then progress and Cancel. Writes a PNG and a note to `~/Pictures/Gravastar` ([LOOKS.md](LOOKS.md)). The view waits meanwhile |
 | Effects | Camera and film effects, only for looks: Off, Natural (the look as designed) or Cinematic, and a slider for each. They recolour the picture without tracing again |
 | Science status | Family and parameters, core continuation, capture proxy, tolerances; and what the image is not: stability not assessed, prescribed disk motion, artistic star field, diagnostic colours |
@@ -59,7 +59,7 @@ margin), so the view never flips over the axis; distance stays between 2.5 and
 Command-line options for scripted use: `--camera r,theta,phi`,
 `--maths fast|accurate`,
 `--look gold|glass|blue|radio|plain`, `--view look|low`,
-`--effects off|natural|cinematic`, `--rows N`, `--until-finished` (closes when
+`--gas thin|thick`, `--effects off|natural|cinematic`, `--rows N`, `--until-finished` (closes when
 the image is complete and prints timings), `--inspect x,y` (prints the inspection), `--screenshot image.ppm` (the last
 presented frame with panels), `--frames N`, `--width`, `--height`.
 

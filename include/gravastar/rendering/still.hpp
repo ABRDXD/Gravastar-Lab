@@ -6,6 +6,7 @@
 #include "gravastar/rendering/looks.hpp"
 #include <atomic>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -21,9 +22,10 @@ struct TraceCost {
     std::size_t near_tangent{};
 };
 // Traces pixels of `scene` and stores what the looks need to know about each
-// ray. Returns false when cancelled.
-bool trace_light(GpuTracer &, const optics::Scene &scene, std::span<const std::array<int, 2>> pixels,
-                 LightSample *out, const std::atomic<bool> *cancel, TraceCost &cost);
+// ray. `gas_out` is used only with gas. Returns false when cancelled.
+bool trace_light(GpuTracer &, const optics::Scene &scene, const GasDisk *gas,
+                 std::span<const std::array<int, 2>> pixels, LightSample *out, GasSample *gas_out,
+                 const std::atomic<bool> *cancel, TraceCost &cost);
 // Rays per call that keep one GPU batch well under a second on a laptop.
 std::size_t batch_size(GpuTracer::Precision);
 
@@ -33,6 +35,8 @@ struct Still {
     Effects effects{};
     int width{1920}, height{1080};
     int rays{2};          // per side: rays * rays in each pixel, more at edges
+    std::optional<GasDisk> gas; // replaces the thin disk
+    bool operator==(const Still &) const = delete;
 };
 struct StillProgress {
     std::atomic<std::size_t> done{}, total{}; // rays; the total grows once edges are known

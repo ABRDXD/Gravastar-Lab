@@ -45,8 +45,9 @@ std::size_t batch_size(GpuTracer::Precision precision) {
     return precision == GpuTracer::Precision::fp64 ? 2048 : 32768;
 }
 
-bool trace_light(GpuTracer &tracer, const o::Scene &s, std::span<const std::array<int, 2>> pixels,
-                 LightSample *out, const std::atomic<bool> *cancel, TraceCost &cost) {
+bool trace_light(GpuTracer &tracer, const o::Scene &s, const GasDisk *gas,
+                 std::span<const std::array<int, 2>> pixels, LightSample *out, GasSample *gas_out,
+                 const std::atomic<bool> *cancel, TraceCost &cost) {
     const std::size_t batch = batch_size(tracer.precision());
     const auto patch =
         s.position[2] <= std::numbers::pi / 2 ? o::Chart::north : o::Chart::south;
@@ -65,12 +66,15 @@ bool trace_light(GpuTracer &tracer, const o::Scene &s, std::span<const std::arra
         cost.light_seconds += seconds_since(begin);
         if (cancel && cancel->load())
             return false;
-        const auto result = tracer.trace(s, start, patch, batch, cancel);
+        const auto result = gas ? tracer.trace(s, start, patch, *gas, batch, cancel)
+                                : tracer.trace(s, start, patch, batch, cancel);
         if (result.cancelled)
             return false;
         begin = std::chrono::steady_clock::now();
         each(count, [&](std::size_t i) {
             out[first + i] = light_sample(s, camera.frame, initial[i], result.rays[i].trace);
+            if (gas)
+                gas_out[first + i] = result.rays[i].gas;
         });
         cost.light_seconds += seconds_since(begin);
         cost.rays += count;
@@ -89,7 +93,7 @@ std::size_t still_memory(const Still &still) {
     const auto pixels = std::size_t(still.width) * std::size_t(still.height);
     const auto rays = pixels * std::size_t(still.rays * still.rays);
     // One map with room for edge rays, its light, then the glow layers.
-    return rays * sizeof(LightSample) * 5 / 4 +
+    return rays * (sizeof(LightSample) + (still.gas ? sizeof(GasSample) : 0)) * 5 / 4 +
            rays * (sizeof(LinearColour) + sizeof(float)) + pixels * 90;
 }
 
@@ -126,19 +130,28 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
     s.width = still.width * still.rays;
     s.height = still.height * still.rays;
     s.settings.save_trajectory = false;
+    const GasDisk *gas = still.gas ? &*still.gas : nullptr;
     auto map = make_light_map(s);
+    if (gas) {
+        s.settings.disk = false;
+        map.gas.resize(map.samples.size());
+        map.disk_inner = gas->inner;
+        map.disk_outer = gas->outer;
+    }
     const bool plain = still.look == Look::plain;
     progress.total = map.samples.size();
     progress.done = 0;
     const std::size_t part = 4 * batch_size(tracer.precision());
     std::vector<std::array<int, 2>> pixels;
     // Traces rays [0, count), where pixel_of(i) is the pixel of `scene`.
-    auto run = [&](const o::Scene &scene, std::size_t count, auto pixel_of, LightSample *samples) {
+    auto run = [&](const o::Scene &scene, std::size_t count, auto pixel_of, LightSample *samples,
+                   GasSample *gas_samples) {
         for (std::size_t first = 0; first < count; first += part) {
             pixels.resize(std::min(part, count - first));
             for (std::size_t i = 0; i < pixels.size(); ++i)
                 pixels[i] = pixel_of(first + i);
-            if (!trace_light(tracer, scene, pixels, samples + first, &progress.cancel, out.cost))
+            if (!trace_light(tracer, scene, gas, pixels, samples + first,
+                             gas ? gas_samples + first : nullptr, &progress.cancel, out.cost))
                 return false;
             progress.done += pixels.size();
         }
@@ -146,11 +159,14 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
     };
     const auto w = std::size_t(s.width);
     if (!run(s, map.samples.size(),
-             [&](std::size_t i) { return std::array{int(i % w), int(i / w)}; }, map.samples.data()))
+             [&](std::size_t i) { return std::array{int(i % w), int(i / w)}; }, map.samples.data(),
+             map.gas.data()))
         return out;
     if (!plain) {
         map.edges = find_edges(map);
         map.edge_samples.resize(4 * map.edges.size());
+        if (gas)
+            map.edge_gas.resize(map.edge_samples.size());
         progress.total += map.edge_samples.size();
         // Pixel (2x+i, 2y+j) of a scene twice the size is a quarter point of (x, y).
         auto fine = s;
@@ -161,7 +177,7 @@ StillPicture render_still(GpuTracer &tracer, const Still &still, StillProgress &
                      const std::size_t e = map.edges[i / 4], j = i % 4;
                      return std::array{int(2 * (e % w) + (j & 1)), int(2 * (e / w) + (j >> 1))};
                  },
-                 map.edge_samples.data()))
+                 map.edge_samples.data(), map.edge_gas.data()))
             return out;
     }
     progress.colouring = true;
@@ -238,7 +254,8 @@ void save_still(const std::filesystem::path &png, const StillPicture &picture, c
         {"calculated", "Light paths, redshifts and brightness changes, from the traced model. A "
                        "gravastar is hypothetical, and the see-through shell is an assumption."},
         {"only_for_looks", std::string(look_label(still.look)) +
-                               (effects.empty() ? "" : " Every effect listed below.")},
+                               (effects.empty() ? "" : " Every effect listed below.") +
+                               (still.gas ? " The place, clumps and brightness of the gas." : "")},
         {"scene", scene_name},
         {"model", {{"family", geometry::family_name(g.family)}, {"M", g.mass}, {"a", g.spin},
                    {"Lambda", g.cosmological_constant}, {"r_in", g.r_in}, {"r_out", g.r_out}}},
@@ -248,12 +265,17 @@ void save_still(const std::filesystem::path &png, const StillPicture &picture, c
                     {"shift_up", s.shift_up}}},
         {"look", look_key(still.look)},
         {"effects", effects},
+        {"gas", nullptr},
         {"maths", precision == GpuTracer::Precision::fp64 ? "accurate (64-bit)" : "fast (32-bit)"},
         {"tolerance", s.settings.relative_tolerance},
         {"width", picture.width}, {"height", picture.height},
         {"rays_per_pixel", still.rays * still.rays}, {"rays", picture.cost.rays},
         {"seconds", picture.seconds}, {"gpu_seconds", picture.cost.gpu_milliseconds / 1000},
         {"device", device}};
+    if (still.gas)
+        j["gas"] = {{"inner", still.gas->inner}, {"outer", still.gas->outer},
+                    {"thickness", still.gas->thickness}, {"depth", still.gas->depth},
+                    {"stride", still.gas->stride}, {"time", still.gas->time}};
     // The picture appears under its name only once it is complete.
     auto partial = png;
     partial += ".part";

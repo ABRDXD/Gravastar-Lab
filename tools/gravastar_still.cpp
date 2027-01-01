@@ -29,6 +29,7 @@ void usage() {
            "  --size WxH        pixels (default 1920x1080)\n"
            "  --rays N          rays per side of a pixel, 1 to 8: 2 means 4 rays (default 2)\n"
            "  --maths fast|accurate   (default accurate)\n"
+           "  --gas thin|thick  a flat disk, or gas with real depth (default thin)\n"
            "  --effects off|natural|cinematic   (default natural)\n"
            "  --r, --theta, --phi, --fov, --roll VALUE   camera, angles in degrees\n"
            "Effects one by one, all only for looks:\n";
@@ -111,6 +112,11 @@ int main(int argc, char **argv) {
                 still.effects.on = true;
             }
         still.effects = r::clamped(still.effects);
+        const auto disk = take("gas", "thin");
+        if (disk == "thick")
+            still.gas = r::GasDisk{.inner = s.settings.disk_inner, .outer = s.settings.disk_outer};
+        else if (disk != "thin")
+            throw std::invalid_argument("--gas must be thin or thick");
         if (!options.empty())
             throw std::invalid_argument("unknown option --" + options.begin()->first);
 

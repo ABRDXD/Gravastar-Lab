@@ -14,6 +14,7 @@ namespace gravastar::rendering {
 namespace o = optics;
 namespace {
 constexpr std::size_t header_size = 32, input_stride = 16, output_stride = 18;
+constexpr std::size_t gas_values = 8; // more per ray, in and out, in the gas build
 // Kernel reasons for a ray paused at a core entry or exit root.
 constexpr int paused_entry = 7, paused_exit = 8;
 constexpr double core_chart_code = 2; // input/output chart: 0 north, 1 south, 2 core
@@ -29,13 +30,13 @@ std::vector<std::uint32_t> read_spirv(const std::string &path) {
     return words;
 }
 
-// gravastar_traceNN.spv -> gravastar_trace_coreNN.spv in the same directory.
-std::string core_path(const char *spirv_path) {
+// gravastar_traceNN.spv -> gravastar_trace_<kind>NN.spv in the same directory.
+std::string sibling_path(const char *spirv_path, const char *kind) {
     const std::filesystem::path p(spirv_path);
     const std::string name = p.filename().string(), stem = "gravastar_trace";
     if (name.rfind(stem, 0) != 0)
         throw std::invalid_argument("GPU tracer kernel must be named gravastar_trace*.spv");
-    return (p.parent_path() / (stem + "_core" + name.substr(stem.size()))).string();
+    return (p.parent_path() / (stem + kind + name.substr(stem.size()))).string();
 }
 
 std::array<double, header_size> header(const o::Scene &s) {
@@ -137,8 +138,9 @@ bool transition(const o::Scene &s, const double *w, int reason, Input &next) {
 } // namespace
 
 GpuTracer::GpuTracer(const char *spirv_path, vulkan::ComputeOptions options, Precision precision)
-    : gpu_(options), code_(read_spirv(spirv_path)), core_path_(core_path(spirv_path)),
-      core_code_(read_spirv(core_path_)), precision_(precision),
+    : gpu_(options), code_(read_spirv(spirv_path)), core_path_(sibling_path(spirv_path, "_core")),
+      core_code_(read_spirv(core_path_)), gas_path_(sibling_path(spirv_path, "_gas")),
+      precision_(precision),
       threads_(std::max(1u, std::thread::hardware_concurrency())) {
     if (precision_ == Precision::fp64 && !gpu_.selected_device().float64)
         throw std::runtime_error("selected GPU has no shaderFloat64");
@@ -149,13 +151,24 @@ const vulkan::DeviceInfo &GpuTracer::device() const { return gpu_.selected_devic
 GpuTracer::Result GpuTracer::trace(const o::Scene &s, std::span<const o::State> start,
                                    o::Chart patch, std::size_t batch,
                                    const std::atomic<bool> *cancel) {
-    return precision_ == Precision::fp64 ? run<double>(s, start, patch, batch, cancel)
-                                         : run<float>(s, start, patch, batch, cancel);
+    return precision_ == Precision::fp64 ? run<double>(s, start, patch, nullptr, batch, cancel)
+                                         : run<float>(s, start, patch, nullptr, batch, cancel);
+}
+GpuTracer::Result GpuTracer::trace(const o::Scene &scene, std::span<const o::State> start,
+                                   o::Chart patch, const GasDisk &gas, std::size_t batch,
+                                   const std::atomic<bool> *cancel) {
+    check_gas(gas, scene);
+    if (gas_code_.empty())
+        gas_code_ = read_spirv(gas_path_);
+    auto s = scene;
+    s.settings.disk = false;
+    return precision_ == Precision::fp64 ? run<double>(s, start, patch, &gas, batch, cancel)
+                                         : run<float>(s, start, patch, &gas, batch, cancel);
 }
 
 template <class Real>
 GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> start,
-                                 o::Chart patch, std::size_t batch,
+                                 o::Chart patch, const GasDisk *gas, std::size_t batch,
                                  const std::atomic<bool> *cancel) {
     if (!s.angular)
         throw std::invalid_argument("the GPU tracer supports angular-patch scenes only");
@@ -166,7 +179,14 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
     Result out;
     const std::size_t n = start.size();
     out.rays.resize(n);
-    const auto h = header(s);
+    auto h = header(s);
+    if (gas) {
+        const double values[] = {gas->inner, gas->outer,  gas->thickness,
+                                 gas->depth, gas->stride, gas->time};
+        std::copy(std::begin(values), std::end(values), h.begin() + 24);
+        for (std::size_t i = 0; i < n; ++i)
+            out.rays[i].gas = gas_start(start[i]);
+    }
     std::vector<std::size_t> flagged;
     // Rounds: every unfinished ray runs in the kernel build of its chart. A
     // ray paused at a core entry or exit is transformed here and runs in the
@@ -193,27 +213,46 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
                     break;
                 }
                 const std::size_t count = std::min(batch, group.size() - first);
-                std::vector<Real> in(header_size + input_stride * count, Real(0));
+                // The gas lies outside the core, so only the angular build
+                // needs its sum; a ray in the core keeps it here meanwhile.
+                const bool gathers = gas && !core;
+                const std::size_t in_stride = input_stride + (gathers ? gas_values : 0);
+                const std::size_t out_stride = output_stride + (gathers ? gas_values : 0);
+                std::vector<Real> in(header_size + in_stride * count, Real(0));
                 for (std::size_t i = 0; i < header_size; ++i)
                     in[i] = Real(h[i]);
-                for (std::size_t r = 0; r < count; ++r)
+                for (std::size_t r = 0; r < count; ++r) {
+                    const auto &[index, input] = pending[group[first + r]];
+                    Real *to = in.data() + header_size + in_stride * r;
                     for (std::size_t k = 0; k < input_stride; ++k)
-                        in[header_size + input_stride * r + k] =
-                            Real(pending[group[first + r]].second[k]);
-                const auto result = gpu_.dispatch(core ? core_code_ : code_,
+                        to[k] = Real(input[k]);
+                    if (gathers) {
+                        const auto &g = out.rays[index].gas;
+                        const float values[gas_values] = {
+                            g.light,        g.heat,          g.through,        g.offset,
+                            g.plane_radius, g.plane_azimuth, g.plane_redshift, g.plane_through};
+                        std::copy(std::begin(values), std::end(values), to + input_stride);
+                    }
+                }
+                const auto result = gpu_.dispatch(core ? core_code_ : gathers ? gas_code_ : code_,
                                                   std::as_bytes(std::span(in)),
-                                                  count * output_stride * sizeof(Real),
+                                                  count * out_stride * sizeof(Real),
                                                   static_cast<std::uint32_t>((count + 63) / 64));
                 out.gpu_milliseconds += result.gpu_milliseconds;
                 out.preparation_milliseconds += result.preparation_milliseconds;
-                std::vector<Real> values(count * output_stride);
+                std::vector<Real> values(count * out_stride);
                 std::memcpy(values.data(), result.output.data(), result.output.size());
                 for (std::size_t r = 0; r < count; ++r) {
                     const std::size_t index = pending[group[first + r]].first;
                     double w[output_stride];
                     for (std::size_t k = 0; k < output_stride; ++k)
-                        w[k] = double(values[output_stride * r + k]);
+                        w[k] = double(values[out_stride * r + k]);
                     auto &ray = out.rays[index];
+                    if (gathers) {
+                        const Real *g = values.data() + out_stride * r + output_stride;
+                        ray.gas = {float(g[0]), float(g[1]), float(g[2]), float(g[3]),
+                                   float(g[4]), float(g[5]), float(g[6]), float(g[7])};
+                    }
                     ray.gpu_outcome = int(w[0]);
                     int reason = int(w[1]);
                     if (ray.gpu_outcome == 0 && (reason == paused_entry || reason == paused_exit)) {
@@ -254,6 +293,8 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
     const auto t0 = std::chrono::steady_clock::now();
     std::atomic<std::size_t> cursor{0};
     std::atomic<bool> stopped{false};
+    auto settings = s.settings;
+    settings.save_trajectory = settings.save_trajectory || gas;
     auto work = [&] {
         for (std::size_t k; (k = cursor.fetch_add(1)) < flagged.size();) {
             if (cancel && cancel->load()) {
@@ -261,7 +302,13 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
                 return;
             }
             const auto i = flagged[k];
-            out.rays[i].trace = o::trace_angular(s.geometry, start[i], patch, s.settings);
+            auto &ray = out.rays[i];
+            ray.trace = o::trace_angular(s.geometry, start[i], patch, settings);
+            if (gas) {
+                ray.gas = gas_start(start[i]);
+                add_gas(*gas, s, ray.trace, ray.gas);
+                ray.trace.trajectory.clear();
+            }
         }
     };
     if (!out.cancelled) {

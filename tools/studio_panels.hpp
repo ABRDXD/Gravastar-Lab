@@ -27,7 +27,10 @@ optics::Scene load_scene(const std::filesystem::path &path);
 // Model, numerics and honesty labels for the current scene.
 void science_panel(const optics::Scene &, const std::string &name, rendering::Look);
 // Always on screen: the look, the maths and what is real, theory or decoration.
-void label_strip(const optics::Scene &, rendering::Look, const rendering::Effects &, bool fast_maths);
+void label_strip(const optics::Scene &, rendering::Look, const rendering::Effects &,
+                 bool thick_gas, bool fast_maths);
+// Looks that can show gas with real depth.
+bool shows_gas(rendering::Look);
 // Disk on/off, disk motion and the background channel. Returns true when the
 // scene changed; `message` explains a refused change.
 bool emission_panel(optics::Scene &scene, std::optional<optics::StarCatalogue> &saved_background,

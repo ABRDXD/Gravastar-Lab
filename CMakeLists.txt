@@ -78,7 +78,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # Display looks: light data of traced rays to colours (docs/LOOKS.md). CPU only.
-add_library(gravastar_looks src/rendering/looks.cpp src/rendering/effects.cpp)
+add_library(gravastar_looks src/rendering/looks.cpp src/rendering/effects.cpp
+    src/rendering/gas.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(gravastar_looks PUBLIC gravastar_optics nlohmann_json::nlohmann_json
     PRIVATE Threads::Threads)
@@ -329,6 +330,22 @@ if(GRAVASTAR_DESKTOP)
                     "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_core.glsl"
             VERBATIM)
         list(APPEND GRAVASTAR_TRACE_CORE_SPVS "${core_spv}")
+        # Angular build that also sums a thick gas disk along the path.
+        set(gas_spv "${GRAVASTAR_SPV_DIR}/gravastar_trace_gas${bits}.spv")
+        set(gas_flags -DGRAVASTAR_GAS)
+        if(bits EQUAL 64)
+            list(APPEND gas_flags -DGRAVASTAR_FP64)
+        endif()
+        add_custom_command(
+            OUTPUT "${gas_spv}"
+            COMMAND "${GLSLC_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders" -O ${gas_flags}
+                "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_trace.comp" -o "${gas_spv}"
+            DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_trace.comp"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_gas.glsl"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_stereographic.glsl"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/shaders/gravastar_core.glsl"
+            VERBATIM)
+        list(APPEND GRAVASTAR_TRACE_CORE_SPVS "${gas_spv}")
     endforeach()
     add_custom_target(gravastar_trace_shader DEPENDS "${GRAVASTAR_TRACE64_SPV}" "${GRAVASTAR_TRACE32_SPV}"
         ${GRAVASTAR_TRACE_CORE_SPVS})
@@ -378,7 +395,7 @@ if(GRAVASTAR_DESKTOP)
 
     # GPU tracer with CPU fallback (physics on top of the headless GPU layer).
     add_library(gravastar_gpu_optics src/rendering/GpuTracer.cpp)
-    target_link_libraries(gravastar_gpu_optics PUBLIC gravastar_vulkan gravastar_optics
+    target_link_libraries(gravastar_gpu_optics PUBLIC gravastar_vulkan gravastar_looks gravastar_optics
         nlohmann_json::nlohmann_json)
 
     # High-quality pictures, for the studio's Render button and gravastar_still.
@@ -529,6 +546,15 @@ if(GRAVASTAR_DESKTOP)
         add_dependencies(gravastar_studio_render_tests gravastar_trace_shader)
         add_test(NAME studio_render_drag COMMAND gravastar_studio_render_tests)
         set_tests_properties(studio_render_drag PROPERTIES TIMEOUT 300 LABELS desktop)
+        # Thick gas: GPU sum against its CPU twin, and no change to light paths.
+        add_executable(gravastar_gas_tests tests/gas_tests.cpp)
+        target_link_libraries(gravastar_gas_tests PRIVATE gravastar_gpu_optics gravastar_looks)
+        target_compile_definitions(gravastar_gas_tests PRIVATE
+            GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+            GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}")
+        add_dependencies(gravastar_gas_tests gravastar_trace_shader)
+        add_test(NAME gas_gpu_vs_cpu COMMAND gravastar_gas_tests)
+        set_tests_properties(gas_gpu_vs_cpu PROPERTIES TIMEOUT 300 LABELS desktop)
         # A small picture from the command line; its folder must be empty first.
         set(GRAVASTAR_STILL_SMOKE "${CMAKE_CURRENT_BINARY_DIR}/still-smoke")
         add_test(NAME still_tool_clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${GRAVASTAR_STILL_SMOKE}")
@@ -558,7 +584,7 @@ if(GRAVASTAR_DESKTOP)
             # project code. Address and undefined-behavior checks stay on.
             set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
                 vulkan_studio_render_smoke_fast vulkan_studio_render_smoke_look vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
-                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag still_tool
+                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag still_tool gas_gpu_vs_cpu
                 # Same driver/libdbus allocations (checked 2026-11-25 on part1).
                 recording_gpu_part1 recording_gpu_part2 recording_gpu_verify
                 PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")

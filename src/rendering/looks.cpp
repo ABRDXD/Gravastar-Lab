@@ -178,6 +178,18 @@ Colour disk_colour(const LightSample &s, Look look, const LightMap &map, float d
         x *= s.intensity * texture * edge;
     return c;
 }
+// Light of thick gas: its colour follows the average heat of what is seen.
+Colour gas_colour(const GasSample &g, Look look) {
+    if (look == Look::radio)
+        return {g.light, g.light, g.light};
+    if (!(g.light > 0))
+        return {};
+    auto c = hot_gas(look, g.heat / g.light);
+    for (auto &x : c)
+        x *= .4F * g.light; // evens out the invented brightness of gas and thin disk
+    return c;
+}
+
 // 90,000 made-up stars, denser along the cloud band.
 std::vector<Star> make_stars(const Style &st) {
     constexpr std::size_t count = 90000;
@@ -376,8 +388,13 @@ std::vector<std::uint32_t> find_edges(const LightMap &map) {
     auto differs = [](const LightSample &a, const LightSample &b) {
         return a.kind != b.kind || (a.kind == Kind::disk && std::abs(a.radius - b.radius) > .6F);
     };
+    const bool gas = map.gas.size() == map.samples.size();
+    auto gas_differs = [](const GasSample &a, const GasSample &b) {
+        const float low = std::min(a.light, b.light), high = std::max(a.light, b.light);
+        return high > 1.6F * low + .02F || std::abs(a.through - b.through) > .3F;
+    };
     auto apart = [&](std::size_t i, std::size_t j) {
-        return differs(map.samples[i], map.samples[j]);
+        return differs(map.samples[i], map.samples[j]) || (gas && gas_differs(map.gas[i], map.gas[j]));
     };
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
@@ -495,19 +512,32 @@ void add_sparks(std::vector<Colour> &light, const LightMap &map, Look look, floa
     };
     std::vector<std::vector<Streak>> rows(std::size_t(std::max(0, h - 1)));
     const double scale = h / 720.0;
+    // Where each pixel sees the disk's midplane, and through how much gas.
+    struct Plane {
+        float radius{}, azimuth{}, redshift{}, through{}; // radius 0: not at all
+    };
+    const bool gas = map.gas.size() == map.samples.size();
+    auto plane = [&](std::size_t i) -> Plane {
+        if (gas) {
+            const auto &g = map.gas[i];
+            return {g.plane_radius, g.plane_azimuth, g.plane_redshift, g.plane_through};
+        }
+        const auto &s = map.samples[i];
+        return s.kind == Kind::disk ? Plane{s.radius, s.azimuth, s.redshift, 1} : Plane{};
+    };
     parallel(h - 1, threads, [&](int y) {
         for (int x = 0; x + 1 < w; ++x)
             for (int half = 0; half < 2; ++half) {
                 const std::array<std::array<int, 2>, 3> at{
                     {{x + half, y + half}, {x + 1, y}, {x, y + 1}}};
-                std::array<const LightSample *, 3> s{};
+                std::array<Plane, 3> s{};
                 std::array<double, 3> px{}, py{};
                 bool disk = true;
                 for (std::size_t m = 0; m < 3; ++m) {
-                    s[m] = &map.samples[std::size_t(at[m][1]) * w + at[m][0]];
-                    disk = disk && s[m]->kind == Kind::disk;
-                    px[m] = s[m]->radius * std::cos(s[m]->azimuth);
-                    py[m] = s[m]->radius * std::sin(s[m]->azimuth);
+                    s[m] = plane(std::size_t(at[m][1]) * w + at[m][0]);
+                    disk = disk && s[m].radius > 0;
+                    px[m] = s[m].radius * std::cos(s[m].azimuth);
+                    py[m] = s[m].radius * std::sin(s[m].azimuth);
                 }
                 if (!disk)
                     continue;
@@ -536,11 +566,13 @@ void add_sparks(std::vector<Colour> &light, const LightMap &map, Look look, floa
                             const double length = std::hypot(dx, dy);
                             if (length > limit)
                                 dx *= limit / length, dy *= limit / length;
-                            const double g = u0 * s[0]->redshift + u1 * s[1]->redshift + u2 * s[2]->redshift;
+                            const double g = u0 * s[0].redshift + u1 * s[1].redshift + u2 * s[2].redshift;
+                            // Some specks sit above the midplane, so deep gas dims them less.
+                            const double seen = .15 + .85 * (u0 * s[0].through + u1 * s[1].through + u2 * s[2].through);
                             rows[std::size_t(y)].push_back(
                                 {float(u0 * at[0][0] + u1 * at[1][0] + u2 * at[2][0]),
                                  float(u0 * at[0][1] + u1 * at[1][1] + u2 * at[2][1]), float(dx),
-                                 float(dy), float(p.bright * g * g * g * g * std::pow(inner / p.r, 2.2)),
+                                 float(dy), float(p.bright * seen * g * g * g * g * std::pow(inner / p.r, 2.2)),
                                  float(p.r), float(g)});
                         }
             }
@@ -559,7 +591,7 @@ void add_sparks(std::vector<Colour> &light, const LightMap &map, Look look, floa
                     if (x < 0 || y < 0 || x >= w || y >= h)
                         continue;
                     const std::size_t i = std::size_t(y) * w + x;
-                    if (map.samples[i].kind != Kind::disk)
+                    if (!(plane(i).radius > 0))
                         continue;
                     const double along = (x - s.x) * tx + (y - s.y) * ty,
                                  across = (y - s.y) * tx - (x - s.x) * ty,
@@ -626,7 +658,20 @@ std::vector<LinearColour> light_image(const LightMap &map, Look look, DevelopOpt
     std::vector<float> sky_part(n); // how much of each pixel shows sky
     for (std::size_t i = 0; i < n; ++i)
         sky_part[i] = map.samples[i].kind == Kind::sky ? 1.F : 0.F;
-    if (map.edge_samples.size() == 4 * map.edges.size())
+    auto veil = [&](Colour &c, float &sky, const GasSample &g) {
+        const auto front = gas_colour(g, look);
+        for (std::size_t k = 0; k < 3; ++k)
+            c[k] = front[k] + g.through * c[k];
+        sky *= g.through;
+    };
+    const bool gas = map.gas.size() == n;
+    if (gas)
+        parallel(h, threads, [&](int y) {
+            for (std::size_t i = std::size_t(y) * w; i < std::size_t(y + 1) * w; ++i)
+                veil(light[i], sky_part[i], map.gas[i]);
+        });
+    if (map.edge_samples.size() == 4 * map.edges.size() &&
+        (!gas || map.edge_gas.size() == map.edge_samples.size()))
         parallel(int(map.edges.size()), threads, [&](int e) {
             const std::size_t i = map.edges[std::size_t(e)];
             const float size = footprint(int(i % std::size_t(w)), int(i / std::size_t(w)));
@@ -634,10 +679,13 @@ std::vector<LinearColour> light_image(const LightMap &map, Look look, DevelopOpt
             float sky = 0;
             for (std::size_t j = 0; j < 4; ++j) {
                 const auto &s = map.edge_samples[4 * std::size_t(e) + j];
-                const auto c = shade(s, size);
+                auto c = shade(s, size);
+                float clear = s.kind == Kind::sky ? 1.F : 0.F;
+                if (gas)
+                    veil(c, clear, map.edge_gas[4 * std::size_t(e) + j]);
                 for (std::size_t k = 0; k < 3; ++k)
                     sum[k] += c[k] / 4;
-                sky += s.kind == Kind::sky ? .25F : 0.F;
+                sky += clear / 4;
             }
             light[i] = sum;
             sky_part[i] = sky;

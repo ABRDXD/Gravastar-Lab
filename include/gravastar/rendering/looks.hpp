@@ -6,6 +6,7 @@
 // streaks, stars and clouds are for looks only.
 #include "gravastar/optics/scene.hpp"
 #include "gravastar/rendering/effects.hpp"
+#include "gravastar/rendering/gas.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -53,9 +54,13 @@ struct LightMap {
     // quarter points of the pixel. Empty until traced.
     std::vector<std::uint32_t> edges;
     std::vector<LightSample> edge_samples;
+    // Thick gas in front of the samples, one each, or empty without gas. The
+    // samples then hold what lies behind it, never a disk hit.
+    std::vector<GasSample> gas, edge_gas;
 };
 LightMap make_light_map(const optics::Scene &);
-// Pixels whose neighbours ended differently or hit a distant part of the disk.
+// Pixels whose neighbours ended differently, hit a distant part of the disk or
+// show clearly different gas.
 std::vector<std::uint32_t> find_edges(const LightMap &);
 
 struct Star {

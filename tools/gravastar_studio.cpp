@@ -76,7 +76,7 @@ int main(int argc, char **argv) {
         std::optional<gravastar::studio::Maths> start_maths;
         std::optional<gravastar::rendering::Look> start_look;
         gravastar::rendering::Effects effects; // the default is each look as designed
-        bool low_view{};
+        bool low_view{}, thick_gas{};
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg(argv[i]);
             if (arg == "--help") {
@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
                              "--look gold|glass|blue|radio|plain: colours and starting view (default gold)\n"
                              "--effects off|natural|cinematic: camera and film effects (default natural)\n"
                              "--view look|low: the look's own view, or a low, tilted camera\n"
+                             "--gas thin|thick: a flat disk, or gas with real depth (gold and blue)\n"
                              "--rows 96|192|288|384|720|1080: start resolution\n"
                              "--until-finished: close when the image is complete (with --screenshot,\n"
                              "  saves it first); prints the timings\n"
@@ -151,6 +152,10 @@ int main(int argc, char **argv) {
                 if (preset == all.end())
                     throw std::invalid_argument("--effects must be off, natural or cinematic");
                 effects = gravastar::rendering::effect_preset(*preset);
+            } else if (arg == "--gas") {
+                if (value != "thin" && value != "thick")
+                    throw std::invalid_argument("--gas must be thin or thick");
+                thick_gas = value == "thick";
             } else if (arg == "--view") {
                 if (value != "look" && value != "low")
                     throw std::invalid_argument("--view must be look or low");
@@ -266,8 +271,16 @@ int main(int argc, char **argv) {
             s.position[3] = camera.phi;
             return s;
         };
+        // Thick gas where the look and the scene have a disk to replace.
+        auto current_gas = [&]() -> std::optional<gravastar::rendering::GasDisk> {
+            if (!thick_gas || !gravastar::studio::shows_gas(look) || !scene->settings.disk)
+                return {};
+            return gravastar::rendering::GasDisk{.inner = scene->settings.disk_inner,
+                                                 .outer = scene->settings.disk_outer};
+        };
         auto restart = [&] {
-            render->start({current_scene(), maths, scene_path.filename().string(), look, effects});
+            render->start({current_scene(), maths, scene_path.filename().string(), look, effects,
+                           current_gas()});
         };
         // A look brings its own camera and disk, which needs a new trace. With
         // keep_view only the colours change and nothing is traced again.
@@ -275,7 +288,12 @@ int main(int argc, char **argv) {
         auto change_look = [&](gravastar::rendering::Look next) {
             try {
                 if (keep_view) {
+                    const bool had_gas = current_gas().has_value();
                     look = next;
+                    if (had_gas != current_gas().has_value()) {
+                        restart(); // other rays: with the thin disk or without
+                        return;
+                    }
                     render->set_look(look, effects);
                     return;
                 }
@@ -594,6 +612,10 @@ int main(int argc, char **argv) {
                         keep_view = keep;
                     }
                     ImGui::EndDisabled();
+                    ImGui::BeginDisabled(!gravastar::studio::shows_gas(look));
+                    if (ImGui::Checkbox("Thick gas: glows and blocks light (slower)", &thick_gas))
+                        restart();
+                    ImGui::EndDisabled();
                     const char *labels[] = {"96 rows",  "192 rows", "288 rows",
                                             "384 rows", "720 rows", "1080 rows"};
                     if (ImGui::Combo("Resolution", &quality, labels, 6))
@@ -674,7 +696,8 @@ int main(int argc, char **argv) {
                     gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
                                                      scene_path.filename().string(), look);
                     gravastar::studio::label_strip(
-                        *scene, look, effects, maths == gravastar::studio::Maths::fast);
+                        *scene, look, effects, current_gas().has_value(),
+                        maths == gravastar::studio::Maths::fast);
                     if (gravastar::studio::emission_panel(*scene, saved_background,
                                                           emission_message))
                         restart();
@@ -691,7 +714,8 @@ int main(int argc, char **argv) {
                     case gravastar::studio::PictureAction::render: {
                         const auto size = gravastar::studio::picture_size(picture);
                         render->start_still({{current_scene(), look, effects, size[0], size[1],
-                                              gravastar::studio::picture_rays(picture)},
+                                              gravastar::studio::picture_rays(picture),
+                                              current_gas()},
                                              picture.maths,
                                              scene_path.filename().string(),
                                              gravastar::studio::picture_path(look)});

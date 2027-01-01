@@ -50,6 +50,10 @@ rendering::LightMap thin_out(const rendering::LightMap &map, int step) {
     for (int y = 0; y < map.height; y += step)
         for (int x = 0; x < map.width; x += step)
             out.samples.push_back(map.samples[std::size_t(y) * map.width + x]);
+    if (!map.gas.empty())
+        for (int y = 0; y < map.height; y += step)
+            for (int x = 0; x < map.width; x += step)
+                out.gas.push_back(map.gas[std::size_t(y) * map.width + x]);
     return out;
 }
 // Stretches an image whose pixel (x, y) belongs at (x * step, y * step).
@@ -262,6 +266,12 @@ void ProgressiveRender::run(std::stop_token stop) {
         try {
             job.scene = with_maths(job.scene, job.maths);
             map_ = rendering::make_light_map(job.scene);
+            if (job.gas) {
+                job.scene.settings.disk = false; // light passes through the gas
+                map_.gas.resize(map_.samples.size());
+                map_.disk_inner = job.gas->inner;
+                map_.disk_outer = job.gas->outer;
+            }
             render(job, generation, tracer_for(job.maths));
             if (status().finished && !cancel_) {
                 done = std::move(job);
@@ -316,10 +326,12 @@ bool ProgressiveRender::publish(std::uint64_t generation, bool stars, int step) 
 }
 
 std::vector<rendering::LightSample>
-ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
+ProgressiveRender::trace_pixels(const o::Scene &s, const RenderJob &job,
                                 const std::vector<std::array<int, 2>> &pixels,
+                                std::vector<rendering::GasSample> &gas_out,
                                 rendering::GpuTracer &tracer, std::uint64_t generation) {
-    const std::size_t chunk = chunk_size(maths);
+    const std::size_t chunk = chunk_size(job.maths);
+    gas_out.resize(job.gas ? pixels.size() : 0);
     const auto patch =
         s.position[2] <= std::numbers::pi / 2 ? o::Chart::north : o::Chart::south;
     // The camera frame is the same for every pixel; computing it once gives
@@ -340,7 +352,8 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         if (cancel_)
             return {};
-        const auto result = tracer.trace(s, start, patch, chunk, &cancel_);
+        const auto result = job.gas ? tracer.trace(s, start, patch, *job.gas, chunk, &cancel_)
+                                    : tracer.trace(s, start, patch, chunk, &cancel_);
         if (result.cancelled)
             return {};
         begin = std::chrono::steady_clock::now();
@@ -355,6 +368,9 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
             for (std::size_t i = begin_ray; i < end_ray; ++i)
                 out[first + i] =
                     rendering::light_sample(s, camera.frame, initial[i], result.rays[i].trace);
+            if (job.gas)
+                for (std::size_t i = begin_ray; i < end_ray; ++i)
+                    gas_out[first + i] = result.rays[i].gas;
         });
         light_seconds +=
             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
@@ -397,11 +413,13 @@ void ProgressiveRender::finish(const RenderJob &job, std::uint64_t generation,
             for (int j = 0; j < 4; ++j)
                 pixels.push_back({2 * (int(e) % map_.width) + (j & 1),
                                   2 * (int(e) / map_.width) + (j >> 1)});
-        auto samples = trace_pixels(fine, job.maths, pixels, tracer, generation);
+        std::vector<rendering::GasSample> gas;
+        auto samples = trace_pixels(fine, job, pixels, gas, tracer, generation);
         if (samples.size() != pixels.size())
             return; // cancelled: a new job is waiting
         map_.edges = edges;
         map_.edge_samples = std::move(samples);
+        map_.edge_gas = std::move(gas);
         std::lock_guard lock(mutex_);
         if (generation == generation_)
             status_.edge_rays = pixels.size();
@@ -438,7 +456,8 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
             const std::vector<std::array<int, 2>> part(
                 pixels.begin() + std::ptrdiff_t(first),
                 pixels.begin() + std::ptrdiff_t(std::min(first + chunk, pixels.size())));
-            const auto samples = trace_pixels(s, job.maths, part, tracer, generation);
+            std::vector<rendering::GasSample> gas;
+            const auto samples = trace_pixels(s, job, part, gas, tracer, generation);
             if (samples.size() != part.size())
                 return;
             for (std::size_t i = 0; i < part.size(); ++i) {
@@ -447,8 +466,11 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
                 // Fill the block this sample stands for; finer levels overwrite it.
                 for (int y = y0; y < std::min(h, y0 + level); ++y)
                     for (int x = x0; x < std::min(w, x0 + level); ++x)
-                        if (level == 1 || !traced[std::size_t(y) * w + x] || (x == x0 && y == y0))
+                        if (level == 1 || !traced[std::size_t(y) * w + x] || (x == x0 && y == y0)) {
                             map_.samples[std::size_t(y) * w + x] = samples[i];
+                            if (job.gas)
+                                map_.gas[std::size_t(y) * w + x] = gas[i];
+                        }
             }
             const double elapsed =
                 std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();

@@ -10,6 +10,12 @@
 // to_core/from_core and resumes it in the other build. Separate builds keep
 // each kernel inside its register budget: one kernel holding both charts and
 // the transforms spilled about 1.7 KB per thread and ran every ray 5x slower.
+// A third build, -DGRAVASTAR_GAS of the angular kernel, also gathers the light
+// of a thick gas disk along the path (gravastar_gas.glsl). It never changes
+// the path. Header 24..31 then hold the gas: mass and spin come from 0 and 1,
+// 24 inner, 25 outer, 26 thickness, 27 depth, 28 stride, 29 time. Each ray
+// carries 8 more values in (16..23) and out (18..25), in GasState order, so a
+// ray that pauses at the core keeps its sum.
 // It never guesses where the CPU tracer has more logic. Instead it ends
 // the ray as NEEDS_CPU with a reason, and the host re-traces it on the CPU:
 //   1 core entry without core continuation (or a launch inside the entry
@@ -42,6 +48,12 @@
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "gravastar_core.glsl"
+#ifdef GRAVASTAR_GAS
+#include "gravastar_gas.glsl"
+const uint IN_STRIDE = 24u, OUT_STRIDE = 26u;
+#else
+const uint IN_STRIDE = 16u, OUT_STRIDE = 18u;
+#endif
 
 layout(std430, set = 0, binding = 0) readonly buffer Inputs { REAL v[]; } inp;
 layout(std430, set = 0, binding = 1) writeonly buffer Outputs { REAL v[]; } outp;
@@ -167,7 +179,7 @@ REAL surface_margin(int k, REAL level) {
 
 void main() {
     uint id = gl_GlobalInvocationID.x;
-    uint rays = (uint(inp.v.length()) - 32u) / 16u;
+    uint rays = (uint(inp.v.length()) - 32u) / IN_STRIDE;
     if (id >= rays)
         return;
     model.M = inp.v[0];
@@ -190,7 +202,7 @@ void main() {
     tangency_factor = inp.v[21];
 
     REAL y[8];
-    uint base = 32u + 16u * id;
+    uint base = 32u + IN_STRIDE * id;
     for (int i = 0; i < 8; ++i) y[i] = inp.v[base + uint(i)];
     uint chart = uint(inp.v[base + 8u]);
     if (inp.v[base + 9u] > REAL(0))
@@ -199,6 +211,13 @@ void main() {
     uint accepted = uint(inp.v[base + 11u]), rejected = uint(inp.v[base + 12u]);
     rhs_calls = uint(inp.v[base + 13u]);
     uint outcome = 0u, reason = 4u, attempt = uint(inp.v[base + 15u]);
+#ifdef GRAVASTAR_GAS
+    const GasModel gas_model = GasModel(float(model.M), float(model.a), float(inp.v[24]), float(inp.v[25]),
+                                        float(inp.v[26]), float(inp.v[27]), float(inp.v[28]), float(inp.v[29]));
+    GasState gas = GasState(float(inp.v[base + 16u]), float(inp.v[base + 17u]), float(inp.v[base + 18u]),
+                            float(inp.v[base + 19u]), float(inp.v[base + 20u]), float(inp.v[base + 21u]),
+                            float(inp.v[base + 22u]), float(inp.v[base + 23u]));
+#endif
 #ifndef GRAVASTAR_CORE_CHART
     // The CPU enters the core before the first step from inside the entry
     // radius; launches there are left to it.
@@ -324,6 +343,9 @@ void main() {
                 reason = 2u;
                 break;
             }
+#ifdef GRAVASTAR_GAS
+            gas_step(gas_model, gas, y, trial.start_rate, hit_state, d0, hit_tau, chart == 0u);
+#endif
             for (int i = 0; i < 8; ++i) y[i] = hit_state[i];
             s += hit_tau;
             ++accepted;
@@ -341,6 +363,9 @@ void main() {
             reason = 0u;
             break;
         }
+#ifdef GRAVASTAR_GAS
+        gas_step(gas_model, gas, y, trial.start_rate, trial.next, trial.end_rate, h, chart == 0u);
+#endif
         for (int i = 0; i < 8; ++i) y[i] = trial.next[i];
         s += h;
         ++accepted;
@@ -359,7 +384,7 @@ void main() {
         if (residual > null_tol) { reason = 6u; break; }
         h = clamp(h * factor, h_min, h_max);
     }
-    uint o = 18u * id;
+    uint o = OUT_STRIDE * id;
     outp.v[o + 0u] = REAL(outcome);
     outp.v[o + 1u] = REAL(outcome == 0u ? reason : 0u);
     for (int i = 0; i < 8; ++i) outp.v[o + 2u + uint(i)] = y[i];
@@ -371,4 +396,14 @@ void main() {
     outp.v[o + 15u] = max_null;
     outp.v[o + 16u] = h;
     outp.v[o + 17u] = REAL(attempt);
+#ifdef GRAVASTAR_GAS
+    outp.v[o + 18u] = REAL(gas.light);
+    outp.v[o + 19u] = REAL(gas.heat);
+    outp.v[o + 20u] = REAL(gas.through);
+    outp.v[o + 21u] = REAL(gas.offset);
+    outp.v[o + 22u] = REAL(gas.plane_r);
+    outp.v[o + 23u] = REAL(gas.plane_phi);
+    outp.v[o + 24u] = REAL(gas.plane_g);
+    outp.v[o + 25u] = REAL(gas.plane_through);
+#endif
 }

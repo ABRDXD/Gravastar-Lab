@@ -36,6 +36,8 @@ struct RenderJob {
     std::string name;
     rendering::Look look{rendering::Look::plain};
     rendering::Effects effects{}; // not used by plain
+    // Thick gas instead of the scene's thin disk, for looks that can show it.
+    std::optional<rendering::GasDisk> gas{};
 };
 // A high-quality picture saved as a file, from the Render button.
 struct StillJob {
@@ -99,9 +101,11 @@ class ProgressiveRender final {
     // `step` is the distance between finished samples: above 1, only those are
     // coloured and the image is stretched to full size.
     bool publish(std::uint64_t generation, bool stars, int step = 1);
-    // Traces rays given by pixel of `s`; empty when cancelled.
-    std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, Maths maths,
+    // Traces rays given by pixel of `s`; empty when cancelled. `gas_out` gets
+    // one sample per ray when the job has gas.
+    std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, const RenderJob &job,
                                                      const std::vector<std::array<int, 2>> &pixels,
+                                                     std::vector<rendering::GasSample> &gas_out,
                                                      rendering::GpuTracer &tracer,
                                                      std::uint64_t generation);
     // Edge rays (if the look wants them) and the final image of a finished job.
