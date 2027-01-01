@@ -51,10 +51,14 @@ provides an independently published tableau; no Boost implementation is copied
 or linked.
 
 Transverse sign-changing event brackets are refined by reintegrating from the
-left endpoint and bisecting affine distance, rather than linearly interpolating
-coordinates. Select the earliest terminal event. Record shell crossings with
-refined states. Grazing contacts and multiple crossings hidden inside one step
-are not certified; step/tolerance convergence is required for accepted examples.
+trial's initial state and bisecting affine distance, rather than linearly
+interpolating coordinates. When endpoint surface rates have opposite signs,
+locate a stationary point and split the search there. This detects a resolved
+shallow in-and-out excursion with same-side endpoints; both nonterminal roots
+are retained, or the earliest terminal/transition event clips the trial.
+See `EVENT_COVERAGE.md` for analytic regressions and near-critical references.
+Arbitrary hidden extrema and exact grazing contacts are not certified;
+step/tolerance convergence remains required for accepted examples.
 The disk convention is a **transverse crossing** of an infinitesimally thin
 surface; a ray lying in its plane is not silently treated as an intersection.
 If a refinement substep fails the local error test or its refined event exceeds
@@ -64,6 +68,24 @@ transition. Maximum null, energy and angular-momentum diagnostics include all
 published crossings as well as ordinary recorded step endpoints. Numerical
 failure may retain a failed endpoint for diagnosis; it is not an accepted ray.
 
+Near tangencies are reported, not guessed. When the event search resolves a
+stationary point of a surface function closer to the surface than
+`tangency_factor * max(atol, rtol*level)` (level: the surface radius or polar
+angle, 1 for the angular disk q=1 and the normalized core ellipsoid; default
+factor 1000), the ray records it in `near_tangencies` with the signed surface
+value and the margin. `terminal` marks surfaces that end the ray (escape,
+disk annulus, capture proxy, chart limits): there the outcome itself is
+uncertain. For shell joins and core entry/exit only the crossing list is;
+the integrated path does not depend on it. A stationary point beyond a
+clipping event is still kept when it belongs to the clipping surface. When a
+terminal or transition root clips a trial whose stationary point lies beyond
+it (the step grid split them), the extremum is predicted from the root,
+`f_ext = -f'^2/(2 f'')` with f'' from rates 1e-6 either side, and flagged when
+it is inside the margin, so the flag does not depend on step placement. Images
+count `near_tangent_pixels` and `outcome_uncertain_pixels`; sampling levels
+carry both. Only stationary points bracketed within one accepted step are
+seen; two extrema inside one step remain undetected.
+
 Outcomes distinguish escape, disk emission, a reference Kerr capture surface,
 chart-domain limit, affine-budget exhaustion, step-budget exhaustion, invalid
 input and numerical failure. A budget or domain limit is never absorption.
@@ -72,6 +94,10 @@ Kerr reference; they are proxies, not horizon-crossing solutions. The toy
 gravastar has no artificial capture surface.
 
 ## Emission and image data
+
+Disk motion may also be `keplerian_prograde`, and escaped rays may carry a
+separate static-star background channel; both, and the image convergence
+study, are specified in `EMISSION.md`.
 
 Use a phenomenological, opaque, equatorial annulus with prescribed ZAMO motion,
 isotropic emitted bolometric intensity `(r_inner/r)^3`, and no volumetric

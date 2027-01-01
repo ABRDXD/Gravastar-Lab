@@ -1,0 +1,226 @@
+{
+  "camera": [
+    8.0,
+    1.0471975511965976,
+    0.0
+  ],
+  "frame": 0,
+  "height": 1080,
+  "recording_spec": {
+    "camera_track": {
+      "interpolation": "piecewise_linear_r_theta_phi",
+      "keys": [
+        {
+          "frame": 0,
+          "phi": 0.0,
+          "r": 8.0,
+          "theta": 1.0471975511965976
+        },
+        {
+          "frame": 300,
+          "phi": 3.141592653589793,
+          "r": 6.5,
+          "theta": 1.3962634015954636
+        },
+        {
+          "frame": 599,
+          "phi": 6.272713331667621,
+          "r": 8.0,
+          "theta": 1.0471975511965976
+        }
+      ],
+      "mode": "stationary_snapshots"
+    },
+    "description": "Phase F acceptance run: 1920x1080, 60 fps, 600 frames (10 s) of the Keplerian disk with the static star background. The camera swings once around the axis, dipping from 60 to 80 degrees inclination and in from r = 8 to 6.5 at mid-run.",
+    "radiance": false,
+    "renderer": {
+      "precision": "fp32",
+      "samples_per_pixel": 1,
+      "tolerance": 1e-06
+    },
+    "scene": "optics_keplerian_stars_v1.json",
+    "schema_version": 1,
+    "timeline": {
+      "fps": [
+        60,
+        1
+      ],
+      "frame_count": 600,
+      "height": 1080,
+      "width": 1920
+    }
+  },
+  "reference": "FP64 GPU tracer at the scene's own tolerance",
+  "schema_version": 1,
+  "variants": [
+    {
+      "background_pixels_surrounded_by_disk": 0,
+      "estimated_job_hours": 29.978518970166665,
+      "frame_seconds": 179.871113821,
+      "precision": "FP64",
+      "renderer": {
+        "api_version": 4211039,
+        "core_kernel": "gravastar_trace_core64.spv",
+        "core_kernel_sha256": "9a3c29b4eb668cc230028925477cbb313ccdd5b597aa5ba1eb59dd04e080af7f",
+        "cpu_fallback": "CPU tracer at the same settings; results do not depend on the thread count",
+        "device": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+        "device_id": 9644,
+        "driver_version": 2580775424,
+        "executable_sha256": "7aea87fd3fcdb97f14a37b1b851325bd4b46c49cd005bd0737e723abcd90915e",
+        "kernel": "gravastar_trace64.spv",
+        "kernel_sha256": "28069ee4f093a31f2b83a39ca8c353611959d9f820f2f68c3e7675d3b4f97eaa",
+        "precision": "FP64",
+        "vendor_id": 4318
+      },
+      "stats": {
+        "cpu_fallback": {
+          "affine_budget": 1,
+          "core_entry": 0,
+          "near_tangency": 123,
+          "null_drift": 0,
+          "numerical_failure": 0,
+          "step_budget": 0
+        },
+        "cpu_fallback_seconds": 0.07281864900000001,
+        "gpu_milliseconds": 164865.319584,
+        "near_tangent": 0,
+        "outcomes": {
+          "affine_limit": 1,
+          "emitted": 1170052,
+          "escaped": 903547
+        },
+        "seconds": 179.871113821,
+        "stage_seconds": {
+          "launch": 0.04104789,
+          "sample": 2.589814944,
+          "trace": 177.137928192
+        }
+      },
+      "tolerance": "scene",
+      "variant": "fp64_scene_tolerance",
+      "versus_reference": {
+        "largest_channel_difference": 0,
+        "outcome_changes": 0,
+        "pixels": 2073600,
+        "pixels_differing": 0,
+        "pixels_differing_more_than_2_levels": 0,
+        "pixels_differing_more_than_32_levels": 0,
+        "pixels_differing_more_than_8_levels": 0,
+        "psnr_db": "identical"
+      }
+    },
+    {
+      "background_pixels_surrounded_by_disk": 0,
+      "estimated_job_hours": 13.567288721333334,
+      "frame_seconds": 81.403732328,
+      "precision": "FP64",
+      "renderer": {
+        "api_version": 4211039,
+        "core_kernel": "gravastar_trace_core64.spv",
+        "core_kernel_sha256": "9a3c29b4eb668cc230028925477cbb313ccdd5b597aa5ba1eb59dd04e080af7f",
+        "cpu_fallback": "CPU tracer at the same settings; results do not depend on the thread count",
+        "device": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+        "device_id": 9644,
+        "driver_version": 2580775424,
+        "executable_sha256": "7aea87fd3fcdb97f14a37b1b851325bd4b46c49cd005bd0737e723abcd90915e",
+        "kernel": "gravastar_trace64.spv",
+        "kernel_sha256": "28069ee4f093a31f2b83a39ca8c353611959d9f820f2f68c3e7675d3b4f97eaa",
+        "precision": "FP64",
+        "vendor_id": 4318
+      },
+      "stats": {
+        "cpu_fallback": {
+          "affine_budget": 1,
+          "core_entry": 0,
+          "near_tangency": 1556,
+          "null_drift": 0,
+          "numerical_failure": 0,
+          "step_budget": 0
+        },
+        "cpu_fallback_seconds": 0.28017156699999995,
+        "gpu_milliseconds": 74014.95497600001,
+        "near_tangent": 265,
+        "outcomes": {
+          "affine_limit": 1,
+          "emitted": 1170050,
+          "escaped": 903549
+        },
+        "seconds": 81.403732328,
+        "stage_seconds": {
+          "launch": 0.036703484999999994,
+          "sample": 2.602979467,
+          "trace": 78.677759229
+        }
+      },
+      "tolerance": 1e-06,
+      "variant": "fp64_tolerance",
+      "versus_reference": {
+        "largest_channel_difference": 131,
+        "outcome_changes": 20,
+        "pixels": 2073600,
+        "pixels_differing": 49711,
+        "pixels_differing_more_than_2_levels": 48,
+        "pixels_differing_more_than_32_levels": 17,
+        "pixels_differing_more_than_8_levels": 30,
+        "psnr_db": 61.29695337723335
+      }
+    },
+    {
+      "background_pixels_surrounded_by_disk": 0,
+      "estimated_job_hours": 1.0300680985,
+      "frame_seconds": 6.180408591,
+      "precision": "FP32",
+      "renderer": {
+        "api_version": 4211039,
+        "core_kernel": "gravastar_trace_core32.spv",
+        "core_kernel_sha256": "2bec6c229c5c8e4c2a39f487a1f9be4474a459f4454593b334839b67310f56a1",
+        "cpu_fallback": "CPU tracer at the same settings; results do not depend on the thread count",
+        "device": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+        "device_id": 9644,
+        "driver_version": 2580775424,
+        "executable_sha256": "7aea87fd3fcdb97f14a37b1b851325bd4b46c49cd005bd0737e723abcd90915e",
+        "kernel": "gravastar_trace32.spv",
+        "kernel_sha256": "a8b789bff3a5cfa5fdb0eb55e5db505d642a020cb985a4d9ca8b0f08a91edb38",
+        "precision": "FP32",
+        "vendor_id": 4318
+      },
+      "stats": {
+        "cpu_fallback": {
+          "affine_budget": 3,
+          "core_entry": 0,
+          "near_tangency": 1567,
+          "null_drift": 64,
+          "numerical_failure": 0,
+          "step_budget": 0
+        },
+        "cpu_fallback_seconds": 0.320712191,
+        "gpu_milliseconds": 1079.5326400000001,
+        "near_tangent": 264,
+        "outcomes": {
+          "affine_limit": 1,
+          "emitted": 1170030,
+          "escaped": 903569
+        },
+        "seconds": 6.180408591,
+        "stage_seconds": {
+          "launch": 0.038216271,
+          "sample": 3.0453091379999995,
+          "trace": 3.0323973539999995
+        }
+      },
+      "tolerance": 1e-06,
+      "variant": "fp32_tolerance",
+      "versus_reference": {
+        "largest_channel_difference": 106,
+        "outcome_changes": 52,
+        "pixels": 2073600,
+        "pixels_differing": 110346,
+        "pixels_differing_more_than_2_levels": 528,
+        "pixels_differing_more_than_32_levels": 41,
+        "pixels_differing_more_than_8_levels": 85,
+        "psnr_db": 58.343452743074266
+      }
+    }
+  ],
+  "width": 1920
+}

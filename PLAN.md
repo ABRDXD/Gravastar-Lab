@@ -49,7 +49,8 @@ are separate research milestones, not claims of the first release.
 - Version saved scenes, experiment metadata, and recording manifests.
 - Use [GYOTO](https://gyoto.obspm.fr/) with a custom metric plugin for CPU
   reference rays; compare GPU results against those reference calculations.
-- MIT for original code, per the owner's explicit choice on 2026-10-25.
+- GPL-3.0-or-later for original code, per the owner's explicit choice on
+  2026-11-23 (superseding the 2026-10-25 MIT choice).
   Pin reused dependencies, preserve notices,
   and record source, revision, license, and modifications.
 - Inspect existing KerrLab code for useful ideas and verified reuse while
@@ -517,7 +518,7 @@ schedule to demonstrate preview independence. A low-resolution or synthetic
   headers/loader, shader compiler, image libraries, and FFmpeg separately.
 - Record whether each dependency is linked, bundled, a build tool, or an external
   executable. Review its distribution terms and bundled codec options while
-  preserving the MIT license of original GravastarLab code.
+  preserving the GPL-3.0-or-later license of original GravastarLab code.
 - Use a project-local C++20 setup process; avoid global package-manager changes.
 - Inspect KerrLab components and their provenance individually. Reimplement or
   obtain permission where license grants are absent. Keep a source/revision/file
@@ -639,12 +640,44 @@ questions whose answers can be found in the references or local environment.
       Cartesian core continuation now passes analytic traversal and canonical
       transition checks. The explicit budget-80 toy pilot resolves all 128x96
       rays and passes fixed-scene image refinement criteria; the budget-40
-      result remains recorded with one censored ray. Actual GYOTO comparison,
-      broader grazing/near-critical coverage and general domain acceptance
-      remain incomplete. See docs/CORE_CONTINUATION.md and docs/P2_STATUS.md.
+      result remains recorded with one censored ray. Single-turning-excursion
+      event isolation and six independent near-critical Schwarzschild reference
+      rays now pass; see docs/EVENT_COVERAGE.md. Sampled broader families
+      (pole and core in one ray, join grazes, rays at the buried Kerr photon
+      orbit) match an independent off-equatorial reference. Approaches
+      closer than the trace resolves are flagged per ray; both reference
+      scenes end every sampled ray in a named outcome with none censored or
+      flagged. An optional pinned GYOTO 2.0.2 build now compares Kerr rays
+      (agreement 7.8e-11) and, through an adapter, toy rays (2.7e-9); see
+      docs/GYOTO_FEASIBILITY.md. Keplerian disk motion, a separate star
+      background channel and tolerance/sample convergence studies are in
+      docs/EMISSION.md; the star background is not sample-converged at 64
+      samples per pixel. GYOTO emission/image comparison, arbitrary hidden
+      extrema/tangencies and general domain acceptance remain incomplete. See docs/GYOTO_FEASIBILITY.md,
+      docs/CORE_CONTINUATION.md and docs/P2_STATUS.md.
 - [ ] Implement and compare P3 Vulkan optics.
+      Phase D step 1 measured FP32/FP64 on the RTX 3050 with a trig-free
+      stereographic kernel: FP64 agrees with long double to 1e-11 at 74x
+      the cost; FP32 has a ~1e-4 floor (docs/GPU_PRECISION.md). Steps 2–4:
+      an FP64 GPU tracer on the CPU contracts, with CPU fallback for core
+      and near-tangent rays, matches the CPU per pixel with 0 outcome
+      mismatches on both reference scenes (docs/GPU_TRACER.md). Still open
+      for P3: the core patch on the GPU and a real-time path.
+      Optional desktop build only: Vulkan device layer and FP32 metric and
+      fixed-step ray kernels compared with the CPU (metric 1.74e-5; turning
+      radius 2.4e-6 to 5.3e-5 vs exact). No GPU image renderer, no FP64
+      measurement, no shared charts or outcomes with the CPU tracer.
+      See docs/RECONCILE_STATUS.md.
 - [ ] Implement and verify P4 desktop studio.
+      Phase E (docs/STUDIO.md): ImGui/ImPlot studio showing the real FP64
+      GPU render with progressive refinement, orbit camera, scene/emission/
+      science/inspection panels and a real-render smoke test. FP32 preview:
+      the studio's Fast maths setting. Open: validation-layer runs, persistent
+      bookmarks, and recording from the studio (P5).
 - [ ] Implement and verify P5 deterministic recording and encoding.
+      Done: PNG frames, hashes, lock and settings check on resume, and the
+      1920x1080 600-frame FP32 run on 2026-11-25 (docs/RECORDING.md). Open:
+      the preview-independence demonstration.
 - [ ] Complete P6 documentation and Linux release acceptance.
 - [ ] Define and carry out R1 stability research.
 - [ ] Define and carry out R2 full evolution work.

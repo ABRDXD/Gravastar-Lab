@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "gravastar/optics/sampling.hpp"
 #include "gravastar/tools/artifacts.hpp"
 #include "gravastar/tools/process.hpp"
@@ -63,10 +63,15 @@ s::Grid grid(const J &report, int width, int height, int scale) {
                  ? std::nullopt
                  : std::optional(pixel.at(key).get<double>());
     };
-    samples.push_back(
-        {classification, optional("linear_intensity"), optional("alpha")});
+    samples.push_back({classification, optional("linear_intensity"),
+                       optional("alpha"),
+                       pixel.contains("background_intensity")
+                           ? optional("background_intensity")
+                           : std::nullopt});
   }
-  return s::aggregate(width, height, scale, samples);
+  const bool background_channel =
+      report.value("background_channel", std::string("disabled")) != "disabled";
+  return s::aggregate(width, height, scale, samples, background_channel);
 }
 int main(int argc, char **argv) {
   try {
@@ -168,6 +173,8 @@ int main(int argc, char **argv) {
           raw.at("executable_sha256") != tracer_hash)
         throw std::runtime_error(
             "ray batch configuration or provenance mismatch");
+      // Reports from tracers built before the near-tangency counters lack
+      // them; they are recorded as null rather than failing the run.
       levels.push_back(grid(raw, width, height, scale));
       J pixels = J::array();
       std::array<double, 4> fractions{};
@@ -176,6 +183,7 @@ int main(int argc, char **argv) {
       for (const auto &p : levels.back().pixels) {
         pixels.push_back({{"intensity", number(p.intensity)},
                           {"alpha", number(p.alpha)},
+                          {"background", number(p.background)},
                           {"class_fractions", p.fractions},
                           {"known_contribution", p.known_contribution}});
         unresolved_pixels += !p.intensity;
@@ -190,6 +198,8 @@ int main(int argc, char **argv) {
            {"raw_report", fs::relative(path, root).generic_string()},
            {"raw_report_sha256", u::sha256(bytes)},
            {"classifications", raw.at("classifications")},
+           {"near_tangent_rays", raw.value("near_tangent_pixels", J(nullptr))},
+           {"outcome_uncertain_rays", raw.value("outcome_uncertain_pixels", J(nullptr))},
            {"class_fractions", fractions},
            {"unresolved_base_pixels", unresolved_pixels},
            {"known_image_plane_mean_contribution", known_mean},
@@ -197,7 +207,9 @@ int main(int argc, char **argv) {
            {"pixels", pixels}});
       std::cout << "sampling scale " << scale
                 << ": unresolved base pixels=" << unresolved_pixels
-                << std::endl;
+                << "; near-tangent rays=" << raw.value("near_tangent_pixels", J(nullptr))
+                << " (outcome uncertain " << raw.value("outcome_uncertain_pixels", J(nullptr))
+                << ")" << std::endl;
     }
     const auto differences = s::compare(levels);
     J comparisons = J::array(), mask = J::array();
@@ -219,7 +231,9 @@ int main(int argc, char **argv) {
            {"mean_classification_tv", d.mean_classification_tv},
            {"maximum_classification_tv", d.maximum_classification_tv},
            {"mean_unresolved_fraction_change",
-            d.mean_unresolved_fraction_change}});
+            d.mean_unresolved_fraction_change},
+           {"background_pixels", d.background_pixels},
+           {"relative_l1_background", number(d.relative_l1_background)}});
     }
     const auto &last = differences.back();
     const double coverage =

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include <array>
@@ -53,7 +53,10 @@ using Result = std::variant<Evaluation, Error>;
 // Explicit regions apply only to Family::toy and include their physical closed
 // intervals. Region::shell evaluates the polynomial at either join without
 // clamping, so one-sided endpoint jets can be tested directly.
+// Detail::metric leaves the curvature fields (ricci, ricci_scalar,
+// kretschmann) at zero; every other field is bit for bit the same.
+enum class Detail { full, metric };
 Result evaluate(const Parameters &parameters, double r, double theta,
-                Region region = Region::automatic);
+                Region region = Region::automatic, Detail detail = Detail::full);
 
 } // namespace gravastar::geometry

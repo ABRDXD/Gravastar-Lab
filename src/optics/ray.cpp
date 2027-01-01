@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-or-later
 #include "gravastar/optics/ray.hpp"
 #include "gravastar/optics/chart.hpp"
 #include "gravastar/optics/core_chart.hpp"
@@ -32,6 +32,11 @@ double residual(const Parameters &p, const State &y, Chart chart) {
              ? null_residual(metric(p, y), y)
              : angular_null_residual(angular_metric(p, y), y);
 }
+State chart_rhs(const Parameters &p, const State &y, Chart chart) {
+  return chart == Chart::boyer_lindquist  ? rhs(p, y)
+         : chart == Chart::core_cartesian ? core_rhs(p, y)
+                                          : angular_rhs(p, y);
+}
 Step step(const Parameters &p, const State &y, double h, std::size_t &calls,
           Chart chart) {
   // Dormand-Prince 5(4) tableau; autonomous Hamiltonian system.
@@ -53,9 +58,7 @@ Step step(const Parameters &p, const State &y, double h, std::size_t &calls,
       for (int j = 0; j < s; ++j)
         v[i] += h * a[s][j] * k[j][i];
     ++calls;
-    k[s] = chart == Chart::boyer_lindquist  ? rhs(p, v)
-           : chart == Chart::core_cartesian ? core_rhs(p, v)
-                                            : angular_rhs(p, v);
+    k[s] = chart_rhs(p, v, chart);
   }
   Step out;
   out.start_rate = k.front();
@@ -114,10 +117,39 @@ double surface_rate(const Parameters &p, const State &y, const State &dy,
   return surface.axis == -1 ? 2 * (y[2] * dy[2] + y[3] * dy[3])
                             : dy[surface.axis];
 }
+// Near-tangency threshold for one surface. Radial and polar surfaces use
+// their level; the angular disk q=1 and the normalized core ellipsoid are
+// already of order one.
+double tangency_margin(const Surface &surface, const Settings &c) {
+  const double level = surface.axis < 0 ? 1 : std::abs(surface.value);
+  return c.tangency_factor *
+         std::max(c.absolute_tolerance, c.relative_tolerance * level);
+}
 struct EventNode {
   double offset;
   State state;
 };
+// Signed extremum of the surface function predicted from the clipping root
+// alone: f(root) = 0, so f_ext = -f'^2 / (2 f''), with f'' from rates a small
+// affine distance either side. Empty when the ray is not curving back
+// (f' f'' >= 0). This does not depend on where the step grid fell.
+std::optional<double> predicted_extremum(const Parameters &p, const State &y,
+                                         const Surface &surface, Chart chart,
+                                         std::size_t &calls) {
+  constexpr double delta = 1e-6;
+  ++calls;
+  const double rate = surface_rate(p, y, chart_rhs(p, y, chart), surface);
+  const auto ahead = step(p, y, delta, calls, chart);
+  const auto behind = step(p, y, -delta, calls, chart);
+  const double curvature =
+      (surface_rate(p, ahead.next, ahead.end_rate, surface) -
+       surface_rate(p, behind.next, behind.end_rate, surface)) /
+      (2 * delta);
+  if (!std::isfinite(rate) || !std::isfinite(curvature) ||
+      !(rate * curvature < 0))
+    return {};
+  return -rate * rate / (2 * curvature);
+}
 EventNode stationary_point(const Parameters &p, const State &y,
                            const Step &full, double h, const Surface &surface,
                            const Settings &c, std::size_t &calls, Chart chart) {
@@ -185,6 +217,8 @@ void validate(const Parameters &p, const State &y, const Settings &c,
         c.maximum_affine, c.inner_radius, c.outer_radius, c.polar_margin})
     if (!std::isfinite(x) || x <= 0)
       throw std::invalid_argument("settings must be finite and positive");
+  if (!std::isfinite(c.tangency_factor) || c.tangency_factor < 0)
+    throw std::invalid_argument("tangency factor must be finite and >= 0");
   if (c.minimum_step > c.initial_step || c.initial_step > c.maximum_step ||
       c.inner_radius >= c.outer_radius ||
       c.polar_margin >= std::numbers::pi / 2 || c.maximum_attempts == 0 ||
@@ -257,8 +291,10 @@ void validate(const Parameters &p, const State &y, const Settings &c,
 }
 } // namespace
 
-geometry::Evaluation metric(const Parameters &p, const State &y) {
-  auto r = geometry::evaluate(p, y[1], y[2]);
+namespace {
+geometry::Evaluation checked_metric(const Parameters &p, const State &y,
+                                    geometry::Detail detail) {
+  auto r = geometry::evaluate(p, y[1], y[2], geometry::Region::automatic, detail);
   if (auto *e = std::get_if<geometry::Error>(&r))
     throw std::runtime_error(e->code + ": " + e->message);
   auto g = std::get<geometry::Evaluation>(r);
@@ -266,6 +302,10 @@ geometry::Evaluation metric(const Parameters &p, const State &y) {
     throw std::runtime_error(
         "optics requires the exterior-type Lorentzian chart");
   return g;
+}
+} // namespace
+geometry::Evaluation metric(const Parameters &p, const State &y) {
+  return checked_metric(p, y, geometry::Detail::full);
 }
 Frame circular_frame(const geometry::Evaluation &g,
                      std::optional<double> omega) {
@@ -289,17 +329,24 @@ Frame circular_frame(const geometry::Evaluation &g,
                 -ut / std::sqrt(determinant)};
   return f;
 }
-State launch(const Parameters &p, const Vector &x,
-             const std::array<double, 3> &n, std::optional<double> omega) {
+Observer observer(const Parameters &p, const Vector &x,
+                  std::optional<double> omega) {
   State y{};
   std::copy(x.begin(), x.end(), y.begin());
   if (!finite(y))
     throw std::invalid_argument("nonfinite observer position");
+  Observer o{x, metric(p, y), {}};
+  o.frame = circular_frame(o.metric, omega);
+  return o;
+}
+State launch(const Observer &o, const std::array<double, 3> &n) {
+  State y{};
+  std::copy(o.position.begin(), o.position.end(), y.begin());
   double length = std::hypot(n[0], n[1], n[2]);
   if (!std::isfinite(length) || length == 0)
     throw std::invalid_argument("invalid sight vector");
-  auto g = metric(p, y);
-  auto f = circular_frame(g, omega);
+  const auto &g = o.metric;
+  const auto &f = o.frame;
   Vector v = f.basis[0];
   for (int i = 0; i < 4; ++i)
     for (int j = 0; j < 3; ++j)
@@ -308,6 +355,20 @@ State launch(const Parameters &p, const Vector &x,
     for (int j = 0; j < 4; ++j)
       y[i + 4] += g.metric[i][j] * v[j];
   return y;
+}
+State launch(const Parameters &p, const Vector &x,
+             const std::array<double, 3> &n, std::optional<double> omega) {
+  // Validate the sight vector before the observer, as before the split.
+  {
+    State y{};
+    std::copy(x.begin(), x.end(), y.begin());
+    if (!finite(y))
+      throw std::invalid_argument("nonfinite observer position");
+    double length = std::hypot(n[0], n[1], n[2]);
+    if (!std::isfinite(length) || length == 0)
+      throw std::invalid_argument("invalid sight vector");
+  }
+  return launch(observer(p, x, omega), n);
 }
 State rhs(const Parameters &p, const State &y) {
   if (!finite(y))
@@ -515,9 +576,11 @@ static Trace trace_impl(const Parameters &p, const State &initial,
       }
       Point next{s + h, trial.next, residual(p, trial.next, chart), chart};
       std::vector<std::pair<Surface, Point>> hits;
+      std::vector<Tangency> near;
       std::optional<Outcome> terminal;
       Transition transition = Transition::none;
       std::size_t publish_count = 0;
+      std::string clip_surface;
       try {
         const auto &active =
             chart == Chart::core_cartesian ? core_surfaces : surfaces;
@@ -528,9 +591,25 @@ static Trace trace_impl(const Parameters &p, const State &initial,
           const double last_rate =
               surface_rate(p, trial.next, trial.end_rate, surface);
           if ((first_rate < 0 && last_rate > 0) ||
-              (first_rate > 0 && last_rate < 0))
+              (first_rate > 0 && last_rate < 0)) {
             nodes.push_back(stationary_point(p, y, trial, h, surface, c,
                                              out.rhs_calls, chart));
+            const auto &turn = nodes.back();
+            const double value = surface_value(p, turn.state, surface);
+            const double margin = tangency_margin(surface, c);
+            // A disk tangency outside the annulus cannot change the outcome.
+            const bool on_disk =
+                surface.terminal != Outcome::emitted ||
+                (turn.state[1] >= c.disk_inner && turn.state[1] <= c.disk_outer);
+            if (std::abs(value) < margin && on_disk)
+              near.push_back({surface.name,
+                              {s + turn.offset, turn.state,
+                               residual(p, turn.state, chart), chart},
+                              value,
+                              margin,
+                              // Core entry/exit only changes coordinates.
+                              surface.terminal.has_value()});
+          }
           nodes.push_back({h, trial.next});
           for (std::size_t n = 1; n < nodes.size(); ++n) {
             if (!brackets(surface_value(p, nodes[n - 1].state, surface),
@@ -554,6 +633,25 @@ static Trace trace_impl(const Parameters &p, const State &initial,
             terminal = surface.terminal;
             transition = surface.transition;
             next = hit;
+            clip_surface = surface.name;
+            // The dip's stationary point may lie beyond this trial (the step
+            // grid can split root and extremum), so predict it from the root.
+            const bool found = std::any_of(
+                near.begin(), near.end(),
+                [&](const Tangency &n) { return n.surface == surface.name; });
+            if (!found) {
+              std::optional<double> value;
+              try {
+                value = predicted_extremum(p, hit.state, surface, chart,
+                                           out.rhs_calls);
+              } catch (const std::exception &) {
+                // A failed probe must not fail the ray; it gives no flag.
+              }
+              const double margin = tangency_margin(surface, c);
+              if (value && std::abs(*value) < margin)
+                near.push_back({surface.name, hit, *value, margin,
+                                surface.terminal.has_value()});
+            }
             if (transition != Transition::none)
               change_core(next, transition);
             break;
@@ -568,6 +666,14 @@ static Trace trace_impl(const Parameters &p, const State &initial,
         h = std::max(c.minimum_step, h / 2);
         continue;
       }
+      // Tangencies beyond a clipping terminal or transition event belong to
+      // the discarded trial tail, except on the clipping surface itself: a
+      // shallow dip ends the trial at its first root, before the dip's
+      // stationary point, and that is exactly the uncertain decision.
+      for (const auto &tangency : near)
+        if (tangency.point.affine <= next.affine ||
+            tangency.surface == clip_surface)
+          out.tangencies.push_back(tangency);
       for (std::size_t i = 0; i < publish_count; ++i) {
         const auto &[surface, hit] = hits[i];
         monitor(hit);
@@ -612,12 +718,64 @@ Trace trace_angular(const Parameters &p, const State &initial, Chart chart,
   }
   return trace_impl(p, initial, c, chart);
 }
+std::optional<double> keplerian_omega(const geometry::Evaluation &g) {
+  const double tt = g.dg[1][0][0], tp = g.dg[1][0][3], pp = g.dg[1][3][3];
+  const double discriminant = tp * tp - tt * pp;
+  if (!std::isfinite(discriminant) || discriminant < 0 || !(pp > 0))
+    return {};
+  const double omega = (-tp + std::sqrt(discriminant)) / pp;
+  const auto &m = g.metric;
+  const double norm = m[0][0] + 2 * omega * m[0][3] + omega * omega * m[3][3];
+  if (!std::isfinite(omega) || !(norm < 0))
+    return {};
+  return omega;
+}
+bool keplerian_annulus_supported(const Parameters &p, double inner,
+                                 double outer, int samples) {
+  if (!(inner > 0 && outer > inner && samples >= 2))
+    return false;
+  // Specific angular momentum u_phi of the orbit at r, if it is timelike.
+  auto angular_momentum = [&](double r) -> std::optional<double> {
+    const auto g = metric(p, {0, r, std::numbers::pi / 2, 0});
+    const auto omega = keplerian_omega(g);
+    if (!omega)
+      return {};
+    const auto u = circular_frame(g, *omega).basis[0];
+    return g.metric[3][0] * u[0] + g.metric[3][3] * u[3];
+  };
+  // Stability is dL/dr > 0. It is tested locally at every sample (a central
+  // difference over +-1e-5 r), not only between samples: a chord between
+  // coarse samples can rise even when the inner edge lies inside the ISCO.
+  double previous = -std::numeric_limits<double>::infinity();
+  for (int i = 0; i < samples; ++i) {
+    const double r = inner + (outer - inner) * i / (samples - 1);
+    const double delta = 1e-5 * r;
+    try {
+      const auto lz = angular_momentum(r), below = angular_momentum(r - delta),
+                 above = angular_momentum(r + delta);
+      if (!lz || !below || !above || !(*above > *below) || !(*lz > previous))
+        return false;
+      previous = *lz;
+    } catch (const std::exception &) {
+      return false;
+    }
+  }
+  return true;
+}
 Emission disk_emission(const Parameters &p, const State &hit,
-                       double nu_observer, double inner) {
+                       double nu_observer, double inner, DiskMotion motion) {
   if (!std::isfinite(nu_observer) || nu_observer <= 0 ||
       !std::isfinite(inner) || inner <= 0)
     throw std::invalid_argument("invalid emission normalization");
-  double nu = frequency(hit, circular_frame(metric(p, hit)).basis[0]);
+  // Runs once per disk pixel and needs no curvature.
+  const auto g_hit = checked_metric(p, hit, geometry::Detail::metric);
+  std::optional<double> omega;
+  if (motion == DiskMotion::keplerian_prograde) {
+    omega = keplerian_omega(g_hit);
+    if (!omega)
+      throw std::runtime_error("no timelike circular geodesic at disk hit");
+  }
+  double nu = frequency(hit, circular_frame(g_hit, omega).basis[0]);
   if (nu <= 0)
     throw std::runtime_error("nonpositive emitted frequency");
   double g = nu_observer / nu;

@@ -6,7 +6,10 @@
 
 The original project warning is preserved above. Current implemented scope is
 the headless stationary geometry benchmark and bounded native CPU reference
-optics. Vulkan rendering and desktop integration remain future work.
+optics. An optional desktop build (below) adds an FP64 GPU tracer that matches
+the CPU tracer per pixel, and a desktop studio that renders scenes with it.
+The recorder has made one full 1920x1080, 600-frame video in the fast FP32 maths
+([recording](docs/RECORDING.md)). A full-length FP64 video has not been made.
 
 GravastarLab implements the transition construction of
 [Ilijić and DeBenedictis, arXiv:2309.00551v2](https://arxiv.org/html/2309.00551v2).
@@ -46,7 +49,28 @@ The compiled `gravastar_tools workflow` repeats configuration, build, CTest and
 scientific validation; `gravastar_tools manifest` generates a SHA-256 inventory.
 Generated files stay under `results/`. Failed runs preserve accepted reports.
 
-Read [status and handoff](docs/STATUS.md), [model contract](docs/MODEL.md),
+## Optional desktop build
+
+```text
+cmake --preset desktop-release
+cmake --build --preset desktop-release --parallel 4
+ctest --preset desktop-release
+```
+
+Requires a Vulkan 1.3 driver and `glslc`. Vendored Vulkan headers and GLFW are
+listed in [THIRD_PARTY.md](THIRD_PARTY.md). It also builds the FP64 GPU tracer
+(`gravastar_gpu_trace`, [GPU tracer](docs/GPU_TRACER.md)) and the desktop
+studio (`gravastar_studio`, [studio](docs/STUDIO.md)), which shows a scene
+rendered on the GPU with an orbit camera and inspection panels and saves
+high-quality pictures ([looks and pictures](docs/LOOKS.md)). Its tests
+include a device audit, FP32 kernel comparisons, the GPU-vs-CPU per-pixel
+checks and four studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
+runs the recorder test on a synthetic 64x64, 30-frame job; the 1920x1080 run
+is recorded in [recording](docs/RECORDING.md). Measured counts for every build are in
+[the reconciliation record](docs/RECONCILE_STATUS.md).
+
+Read [the current handoff](docs/handoff.md),
+[P1 status record](docs/STATUS.md), [model contract](docs/MODEL.md),
 [architecture](docs/ARCHITECTURE.md), [migration evidence](docs/MIGRATION.md),
 [source audit](docs/SOURCE_AUDIT.md), and [the plan](PLAN.md).
 
@@ -80,6 +104,10 @@ It aggregates successively denser ray grids onto the original pixels and keeps
 unresolved coverage explicit. See the [sampling contract](docs/SAMPLING.md).
 Passing common-mask pilot criteria does not imply whole-image acceptance.
 
-Original code is MIT licensed. See [LICENSE](LICENSE), [NOTICE](NOTICE), and
+`gravastar_convergence --scene benchmarks/optics_keplerian_stars_v1.json`
+repeats one scene at decreasing integration tolerances. Disk motion and the
+optional star background are described in [emission](docs/EMISSION.md).
+
+Original code is licensed GPL-3.0-or-later. See [LICENSE](LICENSE), [NOTICE](NOTICE), and
 [THIRD_PARTY.md](THIRD_PARTY.md). No KerrLab renderer or uncertain-license code
 was copied into this project.
