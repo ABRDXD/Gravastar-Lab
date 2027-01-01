@@ -14,6 +14,7 @@
 #include "gravastar/optics/scene.hpp"
 #include "gravastar/recording/recorder.hpp"
 #include "gravastar/rendering/GpuTracer.hpp"
+#include "gravastar/rendering/still.hpp"
 #include "gravastar/tools/artifacts.hpp"
 #include <chrono>
 #include <csignal>
@@ -88,6 +89,15 @@ struct Key {
     std::uint64_t frame;
     Camera camera;
 };
+// Optional: film the scene in one of the looks (docs/LOOKS.md) instead of the
+// plain diagnostic colours.
+struct LookSpec {
+    gr::Look look{};
+    gr::Effects effects;
+    int rays{1}; // per side, so rays * rays in each pixel
+    std::optional<gr::GasDisk> gas;
+    double gas_speed{}; // gas time that passes in one second of video, in units of M
+};
 struct Spec {
     J document;   // effective spec, overrides applied; frozen in job.json
     J scene_json; // the optics scene file's contents
@@ -96,7 +106,47 @@ struct Spec {
     bool fp32{};
     std::optional<double> tolerance; // empty: the scene's own settings
     std::vector<Key> keys;
+    std::optional<LookSpec> look;
 };
+
+// Reads the "look" block and gives the scene that look's disk, lens and range.
+LookSpec load_look(const J &j, o::Scene &scene) {
+    for (const auto &[key, value] : j.items())
+        if (key != "name" && key != "effects" && key != "view" && key != "gas" &&
+            key != "gas_speed")
+            throw std::invalid_argument("unknown entry in look: " + key);
+    LookSpec out;
+    out.look = gr::parse_look(j.at("name").get<std::string>());
+    scene = gr::look_view(scene, out.look);
+    const auto view = j.value("view", std::string("standard"));
+    if (view == "low")
+        scene = gr::low_shot(scene);
+    else if (view != "standard")
+        throw std::invalid_argument("look.view must be standard or low");
+    const auto wanted = j.value("effects", std::string("natural"));
+    bool found = false;
+    for (const auto preset : gr::all_effect_presets)
+        if (gr::preset_key(preset) == wanted) {
+            out.effects = gr::effect_preset(preset);
+            found = true;
+        }
+    if (!found)
+        throw std::invalid_argument("look.effects must be off, natural or cinematic");
+    // The grain pattern never changes, so in a video it looks like a dirty screen.
+    out.effects.grain = 0;
+    const auto gas = j.value("gas", std::string("thin"));
+    out.gas_speed = j.value("gas_speed", 0.0);
+    if (gas == "thick") {
+        out.gas = gr::GasDisk{.inner = scene.settings.disk_inner, .outer = scene.settings.disk_outer};
+        gr::check_gas(*out.gas, scene);
+    } else if (gas != "thin")
+        throw std::invalid_argument("look.gas must be thin or thick");
+    if (!std::isfinite(out.gas_speed) || out.gas_speed < 0 || out.gas_speed > 100)
+        throw std::invalid_argument("look.gas_speed must be 0 to 100");
+    if (out.gas_speed > 0 && !out.gas)
+        throw std::invalid_argument("look.gas_speed needs thick gas: the thin disk does not turn");
+    return out;
+}
 
 Spec load_spec(const fs::path &path, const J &overrides) {
     Spec s;
@@ -126,9 +176,18 @@ Spec load_spec(const fs::path &path, const J &overrides) {
     s.fp32 = precision == "fp32";
     if (!r.at("tolerance").is_null())
         s.tolerance = r.at("tolerance").get<double>();
-    if (r.at("samples_per_pixel") != 1)
-        throw std::invalid_argument(
-            "samples_per_pixel must be 1: one deterministic ray through each pixel centre");
+    const int samples = r.at("samples_per_pixel");
+    if (d.contains("look")) {
+        s.look = load_look(d.at("look"), s.scene);
+        while (s.look->rays * s.look->rays < samples)
+            ++s.look->rays;
+        if (samples < 1 || samples > 64 || s.look->rays * s.look->rays != samples)
+            throw std::invalid_argument("samples_per_pixel must be 1, 4, 9 ... 64 with a look");
+        if (s.timeline.radiance_channels)
+            throw std::invalid_argument("radiance must be false with a look");
+    } else if (samples != 1)
+        throw std::invalid_argument("samples_per_pixel must be 1 without a look: one deterministic "
+                                    "ray through each pixel centre");
     const auto &c = d.at("camera_track");
     if (c.at("mode") != "stationary_snapshots" ||
         c.at("interpolation") != "piecewise_linear_r_theta_phi")
@@ -296,15 +355,64 @@ Rendered render(Renderer &renderer, const rec::TimelineConfig &timeline, Camera 
     return out;
 }
 
+// The same snapshot in one of the looks, made exactly like a saved picture.
+Rendered render_look(Renderer &renderer, const Spec &spec, std::uint64_t index) {
+    const auto camera = camera_at(spec.keys, index);
+    gr::Still still{.scene = renderer.scene, .look = spec.look->look,
+                    .effects = spec.look->effects, .width = spec.timeline.width,
+                    .height = spec.timeline.height, .rays = spec.look->rays, .gas = spec.look->gas};
+    still.scene.position[1] = camera.r;
+    still.scene.position[2] = camera.theta;
+    still.scene.position[3] = camera.phi;
+    if (still.gas)
+        still.gas->time += spec.look->gas_speed * spec.timeline.time_at_frame(index);
+    gr::StillProgress progress;
+    gr::StillPicture picture;
+    {
+        // Passes Ctrl+C on to the renderer.
+        std::jthread watch([&](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                if (interrupted)
+                    progress.cancel = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+        });
+        picture = gr::render_still(renderer.tracer, still, progress);
+    }
+    if (picture.pixels.empty())
+        throw rec::RecordingCancelled();
+    Rendered out;
+    out.frame.display = {picture.width, picture.height,
+                         std::vector<std::uint8_t>(3 * picture.pixels.size())};
+    for (std::size_t i = 0; i < picture.pixels.size(); ++i)
+        for (std::size_t k = 0; k < 3; ++k)
+            out.frame.display.rgb[3 * i + k] = std::uint8_t(picture.pixels[i] >> (8 * k));
+    out.stats.seconds = picture.seconds;
+    out.stats.gpu_milliseconds = picture.cost.gpu_milliseconds;
+    out.stats.fallback_seconds = picture.cost.fallback_seconds;
+    out.stats.fallback = picture.cost.fallback;
+    out.stats.near_tangent = picture.cost.near_tangent;
+    return out;
+}
+Rendered render_frame(Renderer &renderer, const Spec &spec, std::uint64_t index) {
+    return spec.look ? render_look(renderer, spec, index)
+                     : render(renderer, spec.timeline, camera_at(spec.keys, index));
+}
+
 J job_description(const Spec &spec, const Renderer &renderer) {
+    J mapping = "optics::sample_color (diagnostic): disk v = (I/(1+I))^(1/2.2) "
+                "grey; background blue tint; capture black";
+    if (spec.look)
+        mapping = std::string(gr::look_label(spec.look->look)) +
+                  " Every effect is only for looks (docs/LOOKS.md)." +
+                  (spec.look->gas ? " So are the place, clumps and brightness of the gas." : "");
     return {{"recording_spec", spec.document},
             {"optics_scene", spec.scene_json},
             {"renderer", renderer.identity()},
             {"camera", "stationary snapshots: each frame's observer is at rest in the scene's "
                        "observer frame at the interpolated position; camera motion between "
                        "frames adds no aberration or Doppler shift"},
-            {"display_mapping", "optics::sample_color (diagnostic): disk v = (I/(1+I))^(1/2.2) "
-                                "grey; background blue tint; capture black"}};
+            {"display_mapping", mapping}};
 }
 
 std::vector<std::uint64_t> parse_frames(const std::string &list, std::uint64_t count) {
@@ -333,7 +441,7 @@ int record(const Spec &spec, const fs::path &job, std::optional<double> budget_m
     Renderer renderer(spec, spec.fp32, spec.tolerance);
     std::optional<std::pair<std::uint64_t, FrameStats>> last;
     const rec::FrameSource source = [&](std::uint64_t index, double) {
-        auto r = render(renderer, spec.timeline, camera_at(spec.keys, index));
+        auto r = render_frame(renderer, spec, index);
         last = {index, r.stats};
         return std::move(r.frame);
     };
@@ -437,7 +545,7 @@ int verify(const Spec &spec, const fs::path &job, const std::vector<std::uint64_
         if (!progress.at("frames").contains(key))
             throw std::runtime_error("frame " + std::to_string(i) + " is not recorded yet");
         const auto &recorded = progress["frames"][key];
-        auto r = render(renderer, spec.timeline, camera_at(spec.keys, i));
+        auto r = render_frame(renderer, spec, i);
         const auto png = u::sha256(rec::encode_png(r.frame.display));
         bool same = png == recorded.value("png_sha256", std::string());
         J item{{"frame", i}, {"png_sha256", png}, {"seconds", r.stats.seconds}};
@@ -690,6 +798,8 @@ int main(int argc, char **argv) {
             spec_path = fs::path(GRAVASTAR_SOURCE_ROOT) / *spec_path;
         const auto spec = load_spec(*spec_path, overrides);
         if (measure_frame) {
+            if (spec.look)
+                usage("--measure compares plain colours; use a spec without a look");
             if (*measure_frame >= spec.timeline.frame_count)
                 usage("--measure frame is outside the timeline");
             return measure(spec, *measure_frame, output);

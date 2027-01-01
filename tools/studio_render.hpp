@@ -10,8 +10,10 @@
 #include "gravastar/optics/scene.hpp"
 #include "gravastar/rendering/GpuTracer.hpp"
 #include "gravastar/rendering/looks.hpp"
+#include "gravastar/rendering/still.hpp"
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -33,6 +35,23 @@ struct RenderJob {
     Maths maths{Maths::accurate}; // applied to the scene by the worker
     std::string name;
     rendering::Look look{rendering::Look::plain};
+    rendering::Effects effects{}; // not used by plain
+    // Thick gas instead of the scene's thin disk, for looks that can show it.
+    std::optional<rendering::GasDisk> gas{};
+};
+// A high-quality picture saved as a file, from the Render button.
+struct StillJob {
+    rendering::Still still; // its scene at the scene file's own tolerance
+    Maths maths{Maths::accurate};
+    std::string name;       // of the scene, for the note beside the picture
+    std::filesystem::path png;
+};
+struct StillStatus {
+    bool running{}, colouring{};
+    std::size_t done{}, total{}; // rays; a few more are added once edges are known
+    double seconds{};            // so far, or in all
+    std::string message;         // what happened to the last picture
+    bool failed{};
 };
 struct RenderStatus {
     std::uint64_t generation{};
@@ -46,6 +65,10 @@ struct RenderStatus {
     bool finished{}, running{};
     std::size_t edge_rays{};           // extra rays that smooth edges (not in plain)
     double colour_seconds{};           // last conversion of light data to colours
+    // Where the time outside the GPU goes, all included in seconds:
+    double light_seconds{};            // aiming rays, redshift and brightness of each
+    double fallback_seconds{};         // CPU re-traces
+    double all_colour_seconds{};       // every conversion to colours so far
     rendering::Look look{rendering::Look::plain}; // of the latest image
     std::string error;
 };
@@ -60,19 +83,29 @@ class ProgressiveRender final {
     void start(RenderJob job);
     // Shows the current image in another look. No ray is traced again, except
     // the edge rays when the image was made in the plain look, which has none.
-    void set_look(rendering::Look look);
+    void set_look(rendering::Look look, const rendering::Effects &effects = {});
+    // Makes and saves a picture. The view waits until it is done: changes to it
+    // are kept and drawn afterwards. Ignored while a picture is being made.
+    void start_still(StillJob job);
+    void cancel_still();
+    [[nodiscard]] StillStatus still_status() const;
     // Copies the latest image if it changed since the last call.
     bool fetch(std::vector<std::uint32_t> &pixels, int &width, int &height);
     [[nodiscard]] RenderStatus status() const;
 
   private:
     void run(std::stop_token stop);
+    void make_still(const StillJob &job, rendering::GpuTracer &tracer);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
     // Develops the light map and publishes it; false when the job is outdated.
-    bool publish(std::uint64_t generation, bool stars);
-    // Traces rays given by pixel of `s`; empty when cancelled.
-    std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, Maths maths,
+    // `step` is the distance between finished samples: above 1, only those are
+    // coloured and the image is stretched to full size.
+    bool publish(std::uint64_t generation, bool stars, int step = 1);
+    // Traces rays given by pixel of `s`; empty when cancelled. `gas_out` gets
+    // one sample per ray when the job has gas.
+    std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, const RenderJob &job,
                                                      const std::vector<std::array<int, 2>> &pixels,
+                                                     std::vector<rendering::GasSample> &gas_out,
                                                      rendering::GpuTracer &tracer,
                                                      std::uint64_t generation);
     // Edge rays (if the look wants them) and the final image of a finished job.
@@ -84,7 +117,8 @@ class ProgressiveRender final {
     std::condition_variable_any wake_;
     std::optional<RenderJob> pending_;
     std::atomic<bool> cancel_{false};
-    std::atomic<rendering::Look> look_{rendering::Look::plain};
+    rendering::Look look_{rendering::Look::plain}; // guarded by mutex_
+    rendering::Effects effects_;                   // guarded by mutex_
     bool recolour_{};              // guarded by mutex_
     rendering::LightMap map_;      // worker thread only
     std::uint64_t generation_{};
@@ -93,6 +127,10 @@ class ProgressiveRender final {
     int width_{}, height_{};
     std::uint64_t version_{}, fetched_{};
     RenderStatus status_;
+    std::optional<StillJob> still_; // waiting for the worker
+    rendering::StillProgress still_progress_;
+    std::chrono::steady_clock::time_point still_begin_;
+    StillStatus still_status_;
     std::jthread worker_; // last: started after the members it uses
 };
 } // namespace gravastar::studio

@@ -135,7 +135,7 @@ std::variant<Family, std::string> parse_family(std::string_view text) {
 }
 
 Result evaluate(const Parameters &p, double radius, double polar_angle,
-                Region region) {
+                Region region, Detail wanted) {
   if (family_name(p.family) == "invalid")
     return Error{"invalid_parameter", "unknown geometry family"};
   for (double value :
@@ -231,6 +231,8 @@ Result evaluate(const Parameters &p, double radius, double polar_angle,
       out.determinant == 0)
     return Error{"numerical_failure",
                  "nonfinite or underflowed metric/derivatives"};
+  if (wanted == Detail::metric)
+    return out;
   const auto curve = detail::curvature(out.metric, out.inverse, out.dg, out.ddg);
   out.ricci = curve.ricci;
   out.ricci_scalar = curve.ricci_scalar;

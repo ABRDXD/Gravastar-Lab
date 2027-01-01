@@ -19,6 +19,7 @@
 #include <optional>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 int integer(std::string_view text) {
@@ -67,13 +68,15 @@ int main(int argc, char **argv) {
         gravastar::rendering::vulkan::ComputeOptions options;
         bool smoke{}, render_smoke{}, until_finished{};
         int start_rows = 192;
-        int width = 1001, height = 613, frames = 0;
+        int width = 1440, height = 960, frames = 0; // room for every panel
         std::filesystem::path capture, shader_path, screenshot;
         std::filesystem::path scene_path = "benchmarks/optics_keplerian_stars_v1.json";
         std::optional<std::array<double, 3>> start_camera;
         std::optional<std::array<int, 2>> start_inspect;
         std::optional<gravastar::studio::Maths> start_maths;
         std::optional<gravastar::rendering::Look> start_look;
+        gravastar::rendering::Effects effects; // the default is each look as designed
+        bool low_view{}, thick_gas{}, show_panels = true;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg(argv[i]);
             if (arg == "--help") {
@@ -84,7 +87,11 @@ int main(int argc, char **argv) {
                              "--camera r,theta,phi: start camera (clamped to the orbit limits)\n"
                              "--maths fast|accurate: FP32 preview (default) or FP64 reference\n"
                              "--look gold|glass|blue|radio|plain: colours and starting view (default gold)\n"
+                             "--effects off|natural|cinematic: camera and film effects (default natural)\n"
+                             "--view look|low: the look's own view, or a low, tilted camera\n"
+                             "--gas thin|thick: a flat disk, or gas with real depth (gold and blue)\n"
                              "--rows 96|192|288|384|720|1080: start resolution\n"
+                             "--panels on|off: start with or without the panels; Tab switches them\n"
                              "--until-finished: close when the image is complete (with --screenshot,\n"
                              "  saves it first); prints the timings\n"
                              "--inspect x,y: re-trace that render pixel on the CPU at start\n"
@@ -138,6 +145,26 @@ int main(int argc, char **argv) {
                     throw std::invalid_argument("--maths must be fast or accurate");
             } else if (arg == "--look") {
                 start_look = gravastar::rendering::parse_look(value);
+            } else if (arg == "--effects") {
+                const auto &all = gravastar::rendering::all_effect_presets;
+                const auto preset = std::find_if(all.begin(), all.end(), [&](auto p) {
+                    return gravastar::rendering::preset_key(p) == value;
+                });
+                if (preset == all.end())
+                    throw std::invalid_argument("--effects must be off, natural or cinematic");
+                effects = gravastar::rendering::effect_preset(*preset);
+            } else if (arg == "--gas") {
+                if (value != "thin" && value != "thick")
+                    throw std::invalid_argument("--gas must be thin or thick");
+                thick_gas = value == "thick";
+            } else if (arg == "--view") {
+                if (value != "look" && value != "low")
+                    throw std::invalid_argument("--view must be look or low");
+                low_view = value == "low";
+            } else if (arg == "--panels") {
+                if (value != "on" && value != "off")
+                    throw std::invalid_argument("--panels must be on or off");
+                show_panels = value == "on";
             } else if (arg == "--inspect") {
                 std::array<int, 2> xy{};
                 if (std::sscanf(std::string(value).c_str(), "%d,%d", &xy[0], &xy[1]) != 2)
@@ -185,8 +212,16 @@ int main(int argc, char **argv) {
                                                      : gravastar::rendering::Look::gold);
         bool keep_view = false; // changing the look only recolours the image
         std::optional<gravastar::optics::Scene> file_scene = scene; // as loaded
+        // The view a look starts with. Plain keeps the scene file's own.
+        auto starting_view = [&](const gravastar::optics::Scene &file,
+                                 gravastar::rendering::Look next) {
+            const auto s = gravastar::rendering::look_view(file, next);
+            return low_view && next != gravastar::rendering::Look::plain
+                       ? gravastar::rendering::low_shot(s)
+                       : s;
+        };
         if (scene)
-            scene = gravastar::rendering::look_view(*file_scene, look);
+            scene = starting_view(*file_scene, look);
         gravastar::platform::Window window(
             width, height, "GravastarLab | Vulkan presentation diagnostic | Esc to close");
         Interface interface(window.native_handle());
@@ -241,8 +276,16 @@ int main(int argc, char **argv) {
             s.position[3] = camera.phi;
             return s;
         };
+        // Thick gas where the look and the scene have a disk to replace.
+        auto current_gas = [&]() -> std::optional<gravastar::rendering::GasDisk> {
+            if (!thick_gas || !gravastar::studio::shows_gas(look) || !scene->settings.disk)
+                return {};
+            return gravastar::rendering::GasDisk{.inner = scene->settings.disk_inner,
+                                                 .outer = scene->settings.disk_outer};
+        };
         auto restart = [&] {
-            render->start({current_scene(), maths, scene_path.filename().string(), look});
+            render->start({current_scene(), maths, scene_path.filename().string(), look, effects,
+                           current_gas()});
         };
         // A look brings its own camera and disk, which needs a new trace. With
         // keep_view only the colours change and nothing is traced again.
@@ -250,11 +293,16 @@ int main(int argc, char **argv) {
         auto change_look = [&](gravastar::rendering::Look next) {
             try {
                 if (keep_view) {
+                    const bool had_gas = current_gas().has_value();
                     look = next;
-                    render->set_look(look);
+                    if (had_gas != current_gas().has_value()) {
+                        restart(); // other rays: with the thin disk or without
+                        return;
+                    }
+                    render->set_look(look, effects);
                     return;
                 }
-                scene = gravastar::rendering::look_view(*file_scene, next);
+                scene = starting_view(*file_scene, next);
                 look = next;
                 home = {scene->position[1], scene->position[2], scene->position[3]};
                 camera = home;
@@ -294,6 +342,8 @@ int main(int argc, char **argv) {
             clamp_camera();
             restart();
         }
+        gravastar::studio::PictureChoice picture;
+        std::uint64_t timed_generation = 0;
         std::vector<std::uint32_t> view;
         int view_width = 0, view_height = 0;
         std::cout << "device=" << renderer.device().name
@@ -387,7 +437,7 @@ int main(int argc, char **argv) {
                             look = look == gravastar::rendering::Look::blue
                                        ? gravastar::rendering::Look::gold
                                        : gravastar::rendering::Look::blue;
-                            render->set_look(look);
+                            render->set_look(look, effects);
                         }
                         next(Step::recoloured);
                     }
@@ -457,20 +507,24 @@ int main(int argc, char **argv) {
                 ImGui_ImplGlfw_NewFrame();
                 ImGui::NewFrame();
                 frame_ms[frame_slot++ % frame_ms.size()] = 1000.0F / ImGui::GetIO().Framerate;
-                gravastar::studio::place(gravastar::studio::Side::left, 12, 360, 250);
-                ImGui::Begin("GravastarLab studio");
-                ImGui::TextUnformatted(render ? "Rendering the scene below."
-                                              : "Calibration pattern: not a black-hole image.");
-                ImGui::Text("Device: %s", renderer.device().name.c_str());
-                const auto now_stats = renderer.statistics();
-                ImGui::Text("Extent %u x %u, frames %llu", now_stats.width, now_stats.height,
-                            static_cast<unsigned long long>(now_stats.presented));
-                ImGui::Text("%.1f frames per second", ImGui::GetIO().Framerate);
-                if (ImPlot::BeginPlot("Frame time (ms)", ImVec2(320, 120))) {
-                    ImPlot::PlotLine("ms", frame_ms.data(), static_cast<int>(frame_ms.size()));
-                    ImPlot::EndPlot();
+                if (ImGui::IsKeyPressed(ImGuiKey_Tab, false) && !ImGui::GetIO().WantTextInput)
+                    show_panels = !show_panels;
+                if (show_panels) {
+                    gravastar::studio::place(gravastar::studio::Side::left, 12, 360, 224);
+                    ImGui::Begin("GravastarLab studio");
+                    ImGui::TextUnformatted(render ? "Rendering the scene below."
+                                                  : "Calibration pattern: not a black-hole image.");
+                    ImGui::Text("Device: %s", renderer.device().name.c_str());
+                    const auto now_stats = renderer.statistics();
+                    ImGui::Text("Extent %u x %u, frames %llu", now_stats.width, now_stats.height,
+                                static_cast<unsigned long long>(now_stats.presented));
+                    ImGui::Text("%.1f frames per second. Tab hides the panels.", ImGui::GetIO().Framerate);
+                    if (ImPlot::BeginPlot("Frame time (ms)", ImVec2(320, 120))) {
+                        ImPlot::PlotLine("ms", frame_ms.data(), static_cast<int>(frame_ms.size()));
+                        ImPlot::EndPlot();
+                    }
+                    ImGui::End();
                 }
-                ImGui::End();
                 if (render) {
                     // Drag on the image to orbit, scroll to zoom (not over panels).
                     const auto &io = ImGui::GetIO();
@@ -509,140 +563,179 @@ int main(int argc, char **argv) {
                         }
                     }
                     const auto st = render->status();
-                    gravastar::studio::place(gravastar::studio::Side::left, 274, 360, 426);
-                    ImGui::Begin("Render");
-                    if (!scenes.empty()) {
-                        const char *preview =
-                            scene_index >= 0 ? scenes[std::size_t(scene_index)].name.c_str() : "?";
-                        if (ImGui::BeginCombo("Scene", preview)) {
-                            for (std::size_t i = 0; i < scenes.size(); ++i)
-                                if (ImGui::Selectable(scenes[i].name.c_str(),
-                                                      int(i) == scene_index)) {
-                                    try {
-                                        auto next = gravastar::studio::load_scene(scenes[i].path);
-                                        scene = gravastar::rendering::look_view(next, look);
-                                        file_scene = next;
-                                        scene_path = scenes[i].path;
-                                        scene_index = static_cast<int>(i);
-                                        home = {scene->position[1], scene->position[2],
-                                                scene->position[3]};
-                                        camera = home;
-                                        r_max = 0.9 * scene->settings.outer_radius;
-                                        saved_background.reset();
-                                        inspection = {};
-                                        restart();
-                                    } catch (const std::exception &e) {
-                                        emission_message = e.what();
+                    gravastar::studio::label_strip(
+                        *scene, look, effects, current_gas().has_value(),
+                        maths == gravastar::studio::Maths::fast, !show_panels);
+                    if (show_panels) {
+                        gravastar::studio::place(gravastar::studio::Side::left, 244, 360, 456);
+                        ImGui::Begin("Render");
+                        if (!scenes.empty()) {
+                            const char *preview =
+                                scene_index >= 0 ? scenes[std::size_t(scene_index)].name.c_str() : "?";
+                            if (ImGui::BeginCombo("Scene", preview)) {
+                                for (std::size_t i = 0; i < scenes.size(); ++i)
+                                    if (ImGui::Selectable(scenes[i].name.c_str(),
+                                                          int(i) == scene_index)) {
+                                        try {
+                                            auto next = gravastar::studio::load_scene(scenes[i].path);
+                                            scene = starting_view(next, look);
+                                            file_scene = next;
+                                            scene_path = scenes[i].path;
+                                            scene_index = static_cast<int>(i);
+                                            home = {scene->position[1], scene->position[2],
+                                                    scene->position[3]};
+                                            camera = home;
+                                            r_max = 0.9 * scene->settings.outer_radius;
+                                            saved_background.reset();
+                                            inspection = {};
+                                            restart();
+                                        } catch (const std::exception &e) {
+                                            emission_message = e.what();
+                                        }
                                     }
-                                }
+                                ImGui::EndCombo();
+                            }
+                        }
+                        int maths_index = maths == gravastar::studio::Maths::fast ? 0 : 1;
+                        const char *maths_labels[] = {"Fast (FP32)", "Accurate (FP64)"};
+                        if (ImGui::Combo("Maths", &maths_index, maths_labels, 2)) {
+                            maths = maths_index == 0 ? gravastar::studio::Maths::fast
+                                                     : gravastar::studio::Maths::accurate;
+                            restart();
+                        }
+                        ImGui::TextUnformatted(
+                            maths == gravastar::studio::Maths::fast
+                                ? "Showing: FAST preview, small rounding errors."
+                                : "Showing: ACCURATE, full reference maths.");
+                        if (ImGui::BeginCombo("Look",
+                                              std::string(gravastar::rendering::look_name(look)).c_str())) {
+                            for (const auto next : gravastar::rendering::all_looks)
+                                if (ImGui::Selectable(
+                                        std::string(gravastar::rendering::look_name(next)).c_str(),
+                                        next == look) &&
+                                    next != look)
+                                    change_look(next);
                             ImGui::EndCombo();
                         }
-                    }
-                    int maths_index = maths == gravastar::studio::Maths::fast ? 0 : 1;
-                    const char *maths_labels[] = {"Fast (FP32)", "Accurate (FP64)"};
-                    if (ImGui::Combo("Maths", &maths_index, maths_labels, 2)) {
-                        maths = maths_index == 0 ? gravastar::studio::Maths::fast
-                                                 : gravastar::studio::Maths::accurate;
-                        restart();
-                    }
-                    ImGui::TextUnformatted(
-                        maths == gravastar::studio::Maths::fast
-                            ? "Showing: FAST preview, small rounding errors."
-                            : "Showing: ACCURATE, full reference maths.");
-                    if (ImGui::BeginCombo("Look",
-                                          std::string(gravastar::rendering::look_name(look)).c_str())) {
-                        for (const auto next : gravastar::rendering::all_looks)
-                            if (ImGui::Selectable(
-                                    std::string(gravastar::rendering::look_name(next)).c_str(),
-                                    next == look) &&
-                                next != look)
-                                change_look(next);
-                        ImGui::EndCombo();
-                    }
-                    ImGui::Checkbox("Keep my camera and disk when I change look", &keep_view);
-                    const char *labels[] = {"96 rows",  "192 rows", "288 rows",
-                                            "384 rows", "720 rows", "1080 rows"};
-                    if (ImGui::Combo("Resolution", &quality, labels, 6))
-                        restart();
-                    if (ImGui::Button("Restart"))
-                        restart();
-                    ImGui::SeparatorText("Camera (ZAMO observer)");
-                    ImGui::Text("r = %.3f   theta = %.4f   phi = %.4f", camera.r, camera.theta,
-                                camera.phi);
-                    float values[3] = {float(camera.r), float(camera.theta), float(camera.phi)};
-                    bool typed = ImGui::DragFloat("r", &values[0], 0.02F, float(r_min), float(r_max));
-                    typed |= ImGui::DragFloat("theta", &values[1], 0.002F, 0.05F,
-                                              float(std::numbers::pi - 0.05));
-                    typed |= ImGui::DragFloat("phi", &values[2], 0.005F, -float(std::numbers::pi),
-                                              float(std::numbers::pi));
-                    if (typed) {
-                        camera = {values[0], values[1], values[2]};
-                        clamp_camera();
-                        restart();
-                    }
-                    if (ImGui::Button("Reset camera")) {
-                        camera = home;
-                        restart();
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button("Bookmark") && bookmarks.size() < 16)
-                        bookmarks.emplace_back("view " + std::to_string(bookmarks.size() + 1),
-                                               camera);
-                    for (std::size_t b = 0; b < bookmarks.size(); ++b) {
-                        ImGui::PushID(static_cast<int>(b));
-                        if (ImGui::SmallButton("Go")) {
-                            camera = bookmarks[b].second;
+                        ImGui::Checkbox("Keep my camera and disk when I change look", &keep_view);
+                        ImGui::BeginDisabled(look == gravastar::rendering::Look::plain);
+                        if (ImGui::Checkbox("Low, tilted camera close to the disk", &low_view)) {
+                            const bool keep = std::exchange(keep_view, false);
+                            change_look(look);
+                            keep_view = keep;
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::BeginDisabled(!gravastar::studio::shows_gas(look));
+                        if (ImGui::Checkbox("Thick gas: glows and blocks light (slower)", &thick_gas))
+                            restart();
+                        ImGui::EndDisabled();
+                        const char *labels[] = {"96 rows",  "192 rows", "288 rows",
+                                                "384 rows", "720 rows", "1080 rows"};
+                        if (ImGui::Combo("Resolution", &quality, labels, 6))
+                            restart();
+                        if (ImGui::Button("Restart"))
+                            restart();
+                        ImGui::SeparatorText("Camera (ZAMO observer)");
+                        ImGui::Text("r = %.3f   theta = %.4f   phi = %.4f", camera.r, camera.theta,
+                                    camera.phi);
+                        float values[3] = {float(camera.r), float(camera.theta), float(camera.phi)};
+                        bool typed = ImGui::DragFloat("r", &values[0], 0.02F, float(r_min), float(r_max));
+                        typed |= ImGui::DragFloat("theta", &values[1], 0.002F, 0.05F,
+                                                  float(std::numbers::pi - 0.05));
+                        typed |= ImGui::DragFloat("phi", &values[2], 0.005F, -float(std::numbers::pi),
+                                                  float(std::numbers::pi));
+                        if (typed) {
+                            camera = {values[0], values[1], values[2]};
+                            clamp_camera();
+                            restart();
+                        }
+                        if (ImGui::Button("Reset camera")) {
+                            camera = home;
                             restart();
                         }
                         ImGui::SameLine();
-                        if (ImGui::SmallButton("Delete")) {
-                            bookmarks.erase(bookmarks.begin() + static_cast<std::ptrdiff_t>(b));
+                        if (ImGui::Button("Bookmark") && bookmarks.size() < 16)
+                            bookmarks.emplace_back("view " + std::to_string(bookmarks.size() + 1),
+                                                   camera);
+                        for (std::size_t b = 0; b < bookmarks.size(); ++b) {
+                            ImGui::PushID(static_cast<int>(b));
+                            if (ImGui::SmallButton("Go")) {
+                                camera = bookmarks[b].second;
+                                restart();
+                            }
+                            ImGui::SameLine();
+                            if (ImGui::SmallButton("Delete")) {
+                                bookmarks.erase(bookmarks.begin() + static_cast<std::ptrdiff_t>(b));
+                                ImGui::PopID();
+                                break;
+                            }
+                            ImGui::SameLine();
+                            ImGui::Text("%s: r %.2f, theta %.3f, phi %.3f", bookmarks[b].first.c_str(),
+                                        bookmarks[b].second.r, bookmarks[b].second.theta,
+                                        bookmarks[b].second.phi);
                             ImGui::PopID();
+                        }
+                        const float progress =
+                            st.rays_total ? float(st.rays_done) / float(st.rays_total) : 0.F;
+                        ImGui::ProgressBar(progress);
+                        if (st.rays_done == 0 && st.error.empty())
+                            ImGui::TextUnformatted("Starting the GPU tracer (the first launch after a "
+                                                   "build compiles its shader; this can take a while).");
+                        else if (st.finished)
+                            ImGui::Text("Finished: %zu rays in %.1f s", st.rays_done, st.seconds);
+                        else
+                            ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
+                                        st.rays_done, st.seconds);
+                        ImGui::TextWrapped("GPU %.2f s. CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
+                                           st.gpu_milliseconds / 1000, st.light_seconds,
+                                           st.all_colour_seconds, st.fallback_seconds);
+                        // Only a kernel's first use costs real time; later images reuse it.
+                        if (st.preparation_milliseconds > 10)
+                            ImGui::Text("One-time setup: %.2f s (included above)",
+                                        st.preparation_milliseconds / 1000);
+                        std::size_t fallback = 0;
+                        for (std::size_t r = 1; r < 7; ++r)
+                            fallback += st.fallback[r];
+                        ImGui::Text("Re-traced on CPU: %zu (core %zu, near tangency %zu)", fallback,
+                                    st.fallback[1], st.fallback[2]);
+                        ImGui::Text("Near-tangent flags on CPU re-traces: %zu", st.near_tangent);
+                        if (st.unresolved > 0)
+                            ImGui::TextColored(ImVec4(1, .5F, .3F, 1),
+                                               "Rays without an answer: %zu (drawn black)", st.unresolved);
+                        if (!st.error.empty())
+                            ImGui::TextColored(ImVec4(1, .4F, .4F, 1), "Error: %s", st.error.c_str());
+                        ImGui::End();
+                        gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
+                                                         scene_path.filename().string(), look);
+                        if (gravastar::studio::emission_panel(*scene, saved_background,
+                                                              emission_message))
+                            restart();
+                        if (gravastar::studio::effects_panel(look, effects))
+                            render->set_look(look, effects);
+                        // Times of finished views predict how long a picture takes.
+                        if (st.finished && st.generation != timed_generation) {
+                            timed_generation = st.generation;
+                            picture.seconds_per_ray[std::size_t(maths)] =
+                                (st.seconds - st.preparation_milliseconds / 1000) /
+                                double(st.rays_done + st.edge_rays);
+                        }
+                        switch (gravastar::studio::picture_panel(picture, render->still_status())) {
+                        case gravastar::studio::PictureAction::render: {
+                            const auto size = gravastar::studio::picture_size(picture);
+                            render->start_still({{current_scene(), look, effects, size[0], size[1],
+                                                  gravastar::studio::picture_rays(picture),
+                                                  current_gas()},
+                                                 picture.maths,
+                                                 scene_path.filename().string(),
+                                                 gravastar::studio::picture_path(look)});
                             break;
                         }
-                        ImGui::SameLine();
-                        ImGui::Text("%s: r %.2f, theta %.3f, phi %.3f", bookmarks[b].first.c_str(),
-                                    bookmarks[b].second.r, bookmarks[b].second.theta,
-                                    bookmarks[b].second.phi);
-                        ImGui::PopID();
+                        case gravastar::studio::PictureAction::cancel: render->cancel_still(); break;
+                        case gravastar::studio::PictureAction::none: break;
+                        }
+                        gravastar::studio::inspection_panel(inspection);
+                        gravastar::studio::recording_panel();
                     }
-                    const float progress =
-                        st.rays_total ? float(st.rays_done) / float(st.rays_total) : 0.F;
-                    ImGui::ProgressBar(progress);
-                    if (st.rays_done == 0 && st.error.empty())
-                        ImGui::TextUnformatted("Starting the GPU tracer (the first launch after a "
-                                               "build compiles its shader; this can take a while).");
-                    else if (st.finished)
-                        ImGui::Text("Finished: %zu rays in %.1f s", st.rays_done, st.seconds);
-                    else
-                        ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
-                                    st.rays_done, st.seconds);
-                    ImGui::Text("GPU time %.2f s", st.gpu_milliseconds / 1000);
-                    // Only a kernel's first use costs real time; later images reuse it.
-                    if (st.preparation_milliseconds > 10)
-                        ImGui::Text("One-time setup: %.2f s (included above)",
-                                    st.preparation_milliseconds / 1000);
-                    std::size_t fallback = 0;
-                    for (std::size_t r = 1; r < 7; ++r)
-                        fallback += st.fallback[r];
-                    ImGui::Text("Re-traced on CPU: %zu (core %zu, near tangency %zu)", fallback,
-                                st.fallback[1], st.fallback[2]);
-                    ImGui::Text("Near-tangent flags on CPU re-traces: %zu", st.near_tangent);
-                    if (st.unresolved > 0)
-                        ImGui::TextColored(ImVec4(1, .5F, .3F, 1),
-                                           "Rays without an answer: %zu (drawn black)", st.unresolved);
-                    if (!st.error.empty())
-                        ImGui::TextColored(ImVec4(1, .4F, .4F, 1), "Error: %s", st.error.c_str());
-                    ImGui::End();
-                    gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
-                                                     scene_path.filename().string(), look);
-                    gravastar::studio::label_strip(
-                        *scene, look, maths == gravastar::studio::Maths::fast);
-                    if (gravastar::studio::emission_panel(*scene, saved_background,
-                                                          emission_message))
-                        restart();
-                    gravastar::studio::inspection_panel(inspection);
-                    gravastar::studio::recording_panel();
                 }
                 ImGui::Render();
             }
@@ -699,7 +792,10 @@ int main(int argc, char **argv) {
                       << " gpu_s=" << st.gpu_milliseconds / 1000 << " maths="
                       << (maths == gravastar::studio::Maths::fast ? "fast" : "accurate")
                       << " look=" << gravastar::rendering::look_key(st.look)
-                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved << " colour_s=" << st.colour_seconds
+                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved
+                      << " light_s=" << st.light_seconds
+                      << " colour_s=" << st.all_colour_seconds
+                      << " retrace_s=" << st.fallback_seconds
                       << " seconds=" << st.seconds << " shown=" << view_width << 'x'
                       << view_height << " error=" << (st.error.empty() ? "none" : st.error)
                       << '\n';

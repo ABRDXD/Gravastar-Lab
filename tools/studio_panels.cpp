@@ -3,6 +3,8 @@
 #include "gravastar/optics/background.hpp"
 #include "gravastar/optics/core_chart.hpp"
 #include <algorithm>
+#include <cmath>
+#include <ctime>
 #include <fstream>
 #include <imgui.h>
 #include <implot.h>
@@ -12,12 +14,36 @@ namespace gravastar::studio {
 namespace o = optics;
 namespace g = geometry;
 
-void place(Side side, float top, float width, float height) {
+namespace {
+// True during the first frame after the window got its current size.
+bool resized(ImVec2 size) {
+    static ImVec2 seen;
+    static int frame = -1;
+    static bool changed = false;
+    if (frame != ImGui::GetFrameCount()) {
+        frame = ImGui::GetFrameCount();
+        changed = seen.x != size.x || seen.y != size.y;
+        seen = size;
+    }
+    return changed;
+}
+} // namespace
+
+void place(Side side, float top, float width, float height, bool fold) {
     const auto *viewport = ImGui::GetMainViewport();
     const float x = side == Side::left ? viewport->WorkPos.x + 12
                                        : viewport->WorkPos.x + viewport->WorkSize.x - width - 12;
-    ImGui::SetNextWindowPos(ImVec2(x, viewport->WorkPos.y + top), ImGuiCond_FirstUseEver);
+    // In a low window a panel that would start near or below the bottom edge is
+    // folded to its title there, where it can be seen and opened.
+    const float room = viewport->WorkSize.y, title = ImGui::GetFrameHeight() + 4;
+    const bool low = room - top < .6F * height, again = resized(viewport->WorkSize);
+    if (low)
+        top = std::max(0.F, room - (fold ? title : height + title));
+    ImGui::SetNextWindowPos(ImVec2(x, viewport->WorkPos.y + top), again ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
+    // In a narrow one the panels on the right fold too, or they hide the picture.
+    if ((low && fold) || (side == Side::right && viewport->WorkSize.x < 1200))
+        ImGui::SetNextWindowCollapsed(true, again ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
 }
 
 o::Scene load_scene(const std::filesystem::path &path) {
@@ -45,7 +71,12 @@ std::vector<SceneEntry> list_scenes(const std::filesystem::path &benchmarks) {
     return out;
 }
 
-void label_strip(const o::Scene &s, rendering::Look look, bool fast_maths) {
+bool shows_gas(rendering::Look look) {
+    return look == rendering::Look::gold || look == rendering::Look::blue;
+}
+
+void label_strip(const o::Scene &s, rendering::Look look, const rendering::Effects &effects,
+                 bool thick_gas, bool fast_maths, bool brief) {
     const auto *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Size.y - 8), ImGuiCond_Always,
                             ImVec2(.5F, 1.F));
@@ -58,12 +89,25 @@ void label_strip(const o::Scene &s, rendering::Look look, bool fast_maths) {
     ImGui::Text("Look: %s   |   Maths: %s   |   %s", std::string(rendering::look_name(look)).c_str(),
                 fast_maths ? "Fast (small rounding errors)" : "Accurate",
                 toy ? "Gravastar (theory, never observed)" : "Black hole (Kerr)");
+    if (brief) {
+        ImGui::TextUnformatted(thick_gas ? "Light paths and redshifts are calculated. Colours and the gas's shape are for looks."
+                                         : "Light paths and redshifts are calculated. Colours are for looks.");
+        ImGui::End();
+        return;
+    }
     ImGui::TextUnformatted("Calculated: how light bends, and how motion and gravity change its brightness.");
     if (toy)
         ImGui::TextUnformatted("Our choice: a see-through shell, the centre, the disk's size and speed.");
     else
         ImGui::TextUnformatted("Our choice: the disk's size and speed.");
     ImGui::TextUnformatted(std::string(rendering::look_label(look)).c_str());
+    if (thick_gas)
+        ImGui::TextUnformatted("Gas: its glow and shade along each light path are calculated; its "
+                               "shape and clumps are invented.");
+    const bool film = look != rendering::Look::plain && look != rendering::Look::radio &&
+                      effects.on && effects != rendering::Effects{};
+    if (film)
+        ImGui::TextUnformatted("Also just for looks: the camera and film effects you chose.");
     ImGui::End();
 }
 
@@ -86,7 +130,7 @@ void science_panel(const o::Scene &s, const std::string &name, rendering::Look l
     ImGui::BulletText("Disk: prescribed %s motion, not a self-consistent disk.",
                       s.disk_motion == o::DiskMotion::zamo ? "ZAMO" : "Keplerian");
     ImGui::BulletText("Background: artistic star field; only its redshift is physics.");
-    ImGui::BulletText("Colours: %s look, not linear radiance.",
+    ImGui::BulletText("Colours and effects: %s look, not linear radiance.",
                       std::string(rendering::look_name(look)).c_str());
     ImGui::End();
 }
@@ -151,7 +195,7 @@ Inspection inspect(const o::Scene &render_scene, int x, int y) {
 }
 
 void inspection_panel(const Inspection &in) {
-    place(Side::right, 396, 420, 560);
+    place(Side::right, 776, 420, 290);
     ImGui::Begin("Pixel inspection");
     if (in.x < 0) {
         ImGui::TextUnformatted("Right-click a pixel of the image to re-trace it on the CPU.");
@@ -214,11 +258,110 @@ void inspection_panel(const Inspection &in) {
 }
 
 void recording_panel() {
-    place(Side::left, 712, 360, 120);
+    place(Side::left, 950, 360, 110);
     ImGui::Begin("Recording");
     ImGui::TextWrapped("Recording runs outside the studio: gravastar_record renders a camera "
                        "track on this GPU tracer into a resumable job (PNG frames, checksums, "
                        "verified video). See docs/RECORDING.md.");
     ImGui::End();
+}
+
+bool effects_panel(rendering::Look look, rendering::Effects &fx) {
+    namespace r = rendering;
+    bool changed = false;
+    place(Side::right, 396, 420, 368);
+    ImGui::Begin("Effects (only for looks)");
+    if (look == r::Look::plain || look == r::Look::radio) {
+        ImGui::TextWrapped("The %s look has no effects. Pick Gold disk, Glass lens or Blue-hot disk.",
+                           std::string(r::look_name(look)).c_str());
+        ImGui::End();
+        return false;
+    }
+    ImGui::TextUnformatted("Camera and film tricks. None of this is physics.");
+    for (const auto preset : r::all_effect_presets) {
+        if (preset != r::all_effect_presets.front())
+            ImGui::SameLine();
+        const bool chosen = fx == r::effect_preset(preset);
+        if (ImGui::RadioButton(std::string(r::preset_name(preset)).c_str(), chosen) && !chosen) {
+            fx = r::effect_preset(preset);
+            changed = true;
+        }
+    }
+    ImGui::BeginDisabled(!fx.on);
+    for (const auto &c : r::effect_controls)
+        changed |= ImGui::SliderFloat(std::string(c.name).c_str(), &(fx.*c.value), c.low, c.high,
+                                      c.high > 100 ? "%.0f" : "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::EndDisabled();
+    ImGui::End();
+    return changed;
+}
+
+namespace {
+constexpr std::array<std::array<int, 2>, 3> picture_sizes{{{1920, 1080}, {2560, 1440}, {3840, 2160}}};
+std::string duration_text(double seconds) {
+    if (seconds < 90)
+        return std::to_string(int(std::ceil(seconds))) + " s";
+    return std::to_string(int(std::ceil(seconds / 60))) + " min";
+}
+} // namespace
+std::array<int, 2> picture_size(const PictureChoice &c) { return picture_sizes.at(std::size_t(c.size)); }
+int picture_rays(const PictureChoice &c) { return c.rays + 1; }
+
+std::filesystem::path picture_path(rendering::Look look) {
+    const auto now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    std::array<char, 32> text{};
+    std::strftime(text.data(), text.size(), "%Y%m%d-%H%M%S", &local);
+    return rendering::picture_folder() /
+           ("gravastar-" + std::string(rendering::look_key(look)) + "-" + text.data() + ".png");
+}
+
+PictureAction picture_panel(PictureChoice &c, const StillStatus &st) {
+    auto action = PictureAction::none;
+    place(Side::left, 712, 360, 226, false); // never hide the Render button
+    ImGui::Begin("Save a picture");
+    ImGui::BeginDisabled(st.running);
+    const char *sizes[] = {"1920 x 1080", "2560 x 1440 (1440p)", "3840 x 2160 (4K)"};
+    ImGui::Combo("Size", &c.size, sizes, 3);
+    const char *rays[] = {"1 (rough)", "4 (smooth)", "9 (very smooth)", "16 (slowest)"};
+    ImGui::Combo("Rays per pixel", &c.rays, rays, 4);
+    int maths = c.maths == Maths::fast ? 0 : 1;
+    const char *names[] = {"Fast (FP32)", "Accurate (FP64)"};
+    if (ImGui::Combo("Maths##picture", &maths, names, 2))
+        c.maths = maths == 0 ? Maths::fast : Maths::accurate;
+    ImGui::EndDisabled();
+    if (st.running) {
+        ImGui::ProgressBar(st.total ? float(double(st.done) / double(st.total)) : 0.F);
+        if (st.colouring)
+            ImGui::Text("Colouring and saving, %s so far", duration_text(st.seconds).c_str());
+        else
+            ImGui::Text("%zu of %zu rays, %s so far", st.done, st.total,
+                        duration_text(st.seconds).c_str());
+        if (ImGui::Button("Cancel"))
+            action = PictureAction::cancel;
+        ImGui::SameLine();
+        ImGui::TextUnformatted("The view waits until this is done.");
+    } else {
+        const auto size = picture_size(c);
+        const int n = picture_rays(c);
+        const double each = c.seconds_per_ray[std::size_t(c.maths)];
+        // Smoothing edges adds rays, about one in twelve.
+        if (each > 0)
+            ImGui::Text("Up to about %s on this computer",
+                        duration_text(1.08 * each * size[0] * size[1] * n * n).c_str());
+        else
+            ImGui::TextUnformatted("Show the view in this maths once to get a time.");
+        if (ImGui::Button("Render picture"))
+            action = PictureAction::render;
+        if (!st.message.empty()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, st.failed ? ImVec4(1, .4F, .4F, 1)
+                                                           : ImVec4(.5F, 1, .5F, 1));
+            ImGui::TextWrapped("%s", st.message.c_str());
+            ImGui::PopStyleColor();
+        }
+    }
+    ImGui::End();
+    return action;
 }
 } // namespace gravastar::studio
