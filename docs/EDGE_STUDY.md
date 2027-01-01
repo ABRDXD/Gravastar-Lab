@@ -9,7 +9,7 @@ off. It needed 2.2 to 3.3% of the FP64 work. It is not bit-identical.
 
 **In the glowing looks (2027-01-01), no:** every ray still ends where FP64
 says, but up to 63 pixels of a 1280×720 picture are more than 8 levels off,
-most of them around stars. So it can improve Fast pictures; Accurate
+nearly all of them stars. So it can improve Fast pictures; Accurate
 pictures should keep FP64 for every ray. `rendering::trace_careful`
 (`rendering/careful.hpp`) is the reusable form. Nothing in the studio or the
 recorder uses it yet.
@@ -77,12 +77,23 @@ pixels of the developed picture that differ from full FP64 by more than 8 of
 | glass, 960×540, 2×2 rays per pixel | 37 / 43 | 0 / 35 | 48 | 0.7% |
 
 **Why stars remain.** The looks draw stars as points placed by the directions
-of neighbouring rays. In the glass picture the sky directions near wrong
-pixels were off by 0.0002 to 0.03 rad, which moves a bright star by part of a
-pixel or changes whether it is drawn. This happens all over the strongly bent
-sky, not at edges. Also redoing rays whose sky direction differs from a
-neighbour's by more than 0.05 rad still left 19 such pixels, for 19% of the
-FP64 work, so no cheap rule removes them.
+of neighbouring rays, so a small direction error moves a bright star by part
+of a pixel or changes whether it is drawn. With stars switched off, careful
+edges leave 10 pixels over 8 levels in glass (worst 15) and none in gold or
+blue.
+
+**A way to fix them, tried but not built.** After the edge rule, develop the
+picture with and without stars, and also redo in FP64 every ray within 2
+pixels of a star that changes it by more than 8 levels; do that twice. At
+1280×720, one picture each:
+
+| Look | Pixels over 8 levels | Worst | Total FP64 work |
+| --- | ---: | ---: | ---: |
+| gold | 0 | 5 | 26% |
+| glass | 14 | 15 | 18% |
+
+Redoing rays whose sky direction differs from a neighbour's by more than 0.05
+rad was worse: 19 pixels left in glass for 19% of the work.
 
 **Flicker.** Six frames at 640×360, the camera turning 0.0105 rad per frame.
 The error changed by more than 8 levels between two frames in at most 12
