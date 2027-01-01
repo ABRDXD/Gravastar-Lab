@@ -671,14 +671,13 @@ questions whose answers can be found in the references or local environment.
 - [ ] Implement and verify P4 desktop studio.
       Phase E (docs/STUDIO.md): ImGui/ImPlot studio showing the real FP64
       GPU render with progressive refinement, orbit camera, scene/emission/
-      science/inspection panels and a real-render smoke test. Open: an FP32
-      preview path for fluid interaction, validation-layer runs, persistent
+      science/inspection panels and a real-render smoke test. FP32 preview:
+      the studio's Fast maths setting. Open: validation-layer runs, persistent
       bookmarks, and recording from the studio (P5).
 - [ ] Implement and verify P5 deterministic recording and encoding.
-      Recorder takes frames from a caller-supplied source; tested only on a
-      synthetic 64x64, 30-frame job (cancel, resume, FFmpeg, ffprobe exit
-      code). PPM frames, no hashes, lock or settings check on resume; the
-      1920x1080 600-frame run has not been attempted.
+      Done: PNG frames, hashes, lock and settings check on resume, and the
+      1920x1080 600-frame FP32 run on 2026-11-25 (docs/RECORDING.md). Open:
+      the preview-independence demonstration.
 - [ ] Complete P6 documentation and Linux release acceptance.
 - [ ] Define and carry out R1 stability research.
 - [ ] Define and carry out R2 full evolution work.

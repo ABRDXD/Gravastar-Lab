@@ -16,11 +16,15 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <span>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace gravastar::rendering::vulkan::detail {
 inline void check(VkResult result, const char *operation) {
@@ -406,6 +410,7 @@ struct VulkanContext {
     ~VulkanContext() {
         if (device && DeviceWaitIdle)
             (void)DeviceWaitIdle(device);
+        programs.clear(); // before the device they belong to
         if (device && DestroyDevice)
             DestroyDevice(device, nullptr);
         if (surface && destroy_surface)
@@ -486,12 +491,77 @@ struct VulkanContext {
                 owner.FreeMemory(owner.device, memory, nullptr);
         }
     };
-    struct DispatchResources final {
+    // One compiled kernel. Building a pipeline can cost far more than running a
+    // batch, so each distinct kernel is built once and kept for the device's life.
+    struct ComputeProgram final {
         VulkanContext &o;
+        std::vector<std::uint32_t> spirv; // the exact words it was built from
         VkDescriptorSetLayout descriptor_layout{};
         VkPipelineLayout pipeline_layout{};
         VkShaderModule shader{};
         VkPipeline pipeline{};
+        explicit ComputeProgram(VulkanContext &owner) : o(owner) {}
+        ComputeProgram(const ComputeProgram &) = delete;
+        ComputeProgram &operator=(const ComputeProgram &) = delete;
+        ~ComputeProgram() {
+            if (pipeline)
+                o.DestroyPipeline(o.device, pipeline, nullptr);
+            if (shader)
+                o.DestroyShaderModule(o.device, shader, nullptr);
+            if (pipeline_layout)
+                o.DestroyPipelineLayout(o.device, pipeline_layout, nullptr);
+            if (descriptor_layout)
+                o.DestroyDescriptorSetLayout(o.device, descriptor_layout, nullptr);
+        }
+    };
+    std::vector<std::unique_ptr<ComputeProgram>> programs; // a handful at most
+    const ComputeProgram &compute_program(std::span<const std::uint32_t> spirv) {
+        for (const auto &known : programs)
+            if (std::equal(known->spirv.begin(), known->spirv.end(), spirv.begin(), spirv.end()))
+                return *known;
+        auto program = std::make_unique<ComputeProgram>(*this);
+        program->spirv.assign(spirv.begin(), spirv.end());
+        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
+        for (std::uint32_t i = 0; i < 2; ++i) {
+            bindings[i].binding = i;
+            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1;
+            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        auto layout = structure<VkDescriptorSetLayoutCreateInfo>(
+            VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
+        layout.bindingCount = 2;
+        layout.pBindings = bindings.data();
+        check(CreateDescriptorSetLayout(device, &layout, nullptr, &program->descriptor_layout),
+              "vkCreateDescriptorSetLayout");
+        auto pipeline_layout =
+            structure<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
+        pipeline_layout.setLayoutCount = 1;
+        pipeline_layout.pSetLayouts = &program->descriptor_layout;
+        check(CreatePipelineLayout(device, &pipeline_layout, nullptr, &program->pipeline_layout),
+              "vkCreatePipelineLayout");
+        auto shader_info =
+            structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
+        shader_info.codeSize = spirv.size_bytes();
+        shader_info.pCode = spirv.data();
+        check(CreateShaderModule(device, &shader_info, nullptr, &program->shader),
+              "vkCreateShaderModule");
+        auto pipeline_info =
+            structure<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
+        pipeline_info.stage = structure<VkPipelineShaderStageCreateInfo>(
+            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
+        pipeline_info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        pipeline_info.stage.module = program->shader;
+        pipeline_info.stage.pName = "main";
+        pipeline_info.layout = program->pipeline_layout;
+        check(CreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr,
+                                     &program->pipeline),
+              "vkCreateComputePipelines");
+        programs.push_back(std::move(program));
+        return *programs.back();
+    }
+    struct DispatchResources final {
+        VulkanContext &o;
         VkDescriptorPool descriptor_pool{};
         VkCommandPool command_pool{};
         VkFence fence{};
@@ -510,14 +580,6 @@ struct VulkanContext {
                 o.DestroyCommandPool(o.device, command_pool, nullptr);
             if (descriptor_pool)
                 o.DestroyDescriptorPool(o.device, descriptor_pool, nullptr);
-            if (pipeline)
-                o.DestroyPipeline(o.device, pipeline, nullptr);
-            if (shader)
-                o.DestroyShaderModule(o.device, shader, nullptr);
-            if (pipeline_layout)
-                o.DestroyPipelineLayout(o.device, pipeline_layout, nullptr);
-            if (descriptor_layout)
-                o.DestroyDescriptorSetLayout(o.device, descriptor_layout, nullptr);
         }
     };
     DispatchResult dispatch(std::span<const std::uint32_t> spirv, std::span<const std::byte> input,
@@ -542,42 +604,12 @@ struct VulkanContext {
         in.synchronize(false);
         out.synchronize(false);
         DispatchResources resources(*this); // Destroy before the buffers.
-        std::array<VkDescriptorSetLayoutBinding, 2> bindings{};
-        for (std::uint32_t i = 0; i < 2; ++i) {
-            bindings[i].binding = i;
-            bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            bindings[i].descriptorCount = 1;
-            bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        }
-        auto layout = structure<VkDescriptorSetLayoutCreateInfo>(
-            VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO);
-        layout.bindingCount = 2;
-        layout.pBindings = bindings.data();
-        check(CreateDescriptorSetLayout(device, &layout, nullptr, &resources.descriptor_layout),
-              "vkCreateDescriptorSetLayout");
-        auto pipeline_layout =
-            structure<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
-        pipeline_layout.setLayoutCount = 1;
-        pipeline_layout.pSetLayouts = &resources.descriptor_layout;
-        check(CreatePipelineLayout(device, &pipeline_layout, nullptr, &resources.pipeline_layout),
-              "vkCreatePipelineLayout");
-        auto shader_info =
-            structure<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
-        shader_info.codeSize = spirv.size_bytes();
-        shader_info.pCode = spirv.data();
-        check(CreateShaderModule(device, &shader_info, nullptr, &resources.shader),
-              "vkCreateShaderModule");
-        auto pipeline_info =
-            structure<VkComputePipelineCreateInfo>(VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO);
-        pipeline_info.stage = structure<VkPipelineShaderStageCreateInfo>(
-            VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO);
-        pipeline_info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        pipeline_info.stage.module = resources.shader;
-        pipeline_info.stage.pName = "main";
-        pipeline_info.layout = resources.pipeline_layout;
-        check(CreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipeline_info, nullptr,
-                                     &resources.pipeline),
-              "vkCreateComputePipelines");
+        const auto preparation = std::chrono::steady_clock::now();
+        const ComputeProgram &program = compute_program(spirv);
+        const double preparation_milliseconds =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
+                                                      preparation)
+                .count();
         VkDescriptorPoolSize pool_size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
         auto pool =
             structure<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
@@ -590,7 +622,7 @@ struct VulkanContext {
             structure<VkDescriptorSetAllocateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO);
         descriptor_allocation.descriptorPool = resources.descriptor_pool;
         descriptor_allocation.descriptorSetCount = 1;
-        descriptor_allocation.pSetLayouts = &resources.descriptor_layout;
+        descriptor_allocation.pSetLayouts = &program.descriptor_layout;
         VkDescriptorSet descriptor{};
         check(AllocateDescriptorSets(device, &descriptor_allocation, &descriptor),
               "vkAllocateDescriptorSets");
@@ -633,8 +665,8 @@ struct VulkanContext {
             CmdResetQueryPool(command, resources.queries, 0, 2);
             CmdWriteTimestamp(command, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, resources.queries, 0);
         }
-        CmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, resources.pipeline);
-        CmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, resources.pipeline_layout, 0,
+        CmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline);
+        CmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, program.pipeline_layout, 0,
                               1, &descriptor, 0, nullptr);
         CmdDispatch(command, workgroups, 1, 1);
         auto barrier = structure<VkMemoryBarrier2>(VK_STRUCTURE_TYPE_MEMORY_BARRIER_2);
@@ -661,6 +693,7 @@ struct VulkanContext {
         resources.submitted = false;
         out.synchronize(true);
         DispatchResult result;
+        result.preparation_milliseconds = preparation_milliseconds;
         result.output.resize(output_bytes);
         std::memcpy(result.output.data(), out.mapped, output_bytes);
         if (resources.queries) {

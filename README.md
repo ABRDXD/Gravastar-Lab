@@ -8,7 +8,8 @@ The original project warning is preserved above. Current implemented scope is
 the headless stationary geometry benchmark and bounded native CPU reference
 optics. An optional desktop build (below) adds an FP64 GPU tracer that matches
 the CPU tracer per pixel, and a desktop studio that renders scenes with it.
-There is no full-resolution recording yet.
+The recorder has made one full 1920x1080, 600-frame video in the fast FP32 maths
+([recording](docs/RECORDING.md)). A full-length FP64 video has not been made.
 
 GravastarLab implements the transition construction of
 [Ilijić and DeBenedictis, arXiv:2309.00551v2](https://arxiv.org/html/2309.00551v2).
@@ -62,9 +63,9 @@ listed in [THIRD_PARTY.md](THIRD_PARTY.md). It also builds the FP64 GPU tracer
 studio (`gravastar_studio`, [studio](docs/STUDIO.md)), which shows a scene
 rendered on the GPU with an orbit camera and inspection panels. Its tests
 include a device audit, FP32 kernel comparisons, the GPU-vs-CPU per-pixel
-checks and two studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
-runs the recorder test. The recorder is tested only on a synthetic 64x64,
-30-frame job. Measured counts for every build are in
+checks and three studio smoke tests. If `ffmpeg` and `ffprobe` are installed, every build also
+runs the recorder test on a synthetic 64x64, 30-frame job; the 1920x1080 run
+is recorded in [recording](docs/RECORDING.md). Measured counts for every build are in
 [the reconciliation record](docs/RECONCILE_STATUS.md).
 
 Read [the current handoff](docs/handoff.md),

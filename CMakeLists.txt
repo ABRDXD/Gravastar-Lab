@@ -385,7 +385,8 @@ if(GRAVASTAR_DESKTOP)
         GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
         GRAVASTAR_PRESENTATION_SHADER="${GRAVASTAR_PRESENTATION_SPV}"
         GRAVASTAR_VIEW_SHADER="${GRAVASTAR_VIEW_SPV}"
-        GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}")
+        GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
+        GRAVASTAR_TRACE32_SPV="${GRAVASTAR_TRACE32_SPV}")
     add_dependencies(gravastar_studio gravastar_presentation_shader gravastar_view_shader
         gravastar_trace_shader)
 
@@ -490,21 +491,35 @@ if(GRAVASTAR_DESKTOP)
         add_test(NAME gpu_precision COMMAND gravastar_gpu_precision --check
             --width 32 --height 24 --output results/local/gpu_precision_ctest.json)
         set_tests_properties(gpu_precision PROPERTIES TIMEOUT 300 LABELS desktop)
+        # The studio's render worker without a window: pictures during a drag.
+        add_executable(gravastar_studio_render_tests tests/studio_render_tests.cpp
+            tools/studio_render.cpp)
+        target_link_libraries(gravastar_studio_render_tests PRIVATE gravastar_gpu_optics)
+        target_compile_definitions(gravastar_studio_render_tests PRIVATE
+            GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+            GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
+            GRAVASTAR_TRACE32_SPV="${GRAVASTAR_TRACE32_SPV}")
+        add_dependencies(gravastar_studio_render_tests gravastar_trace_shader)
+        add_test(NAME studio_render_drag COMMAND gravastar_studio_render_tests)
+        set_tests_properties(studio_render_drag PROPERTIES TIMEOUT 300 LABELS desktop)
         # Needs a Wayland or X11 session.
         add_test(NAME vulkan_studio_smoke COMMAND gravastar_studio --smoke)
         # Real render path: quality change, long-job cancel, resize, minimize,
         # camera change, finished-image screenshot (Phase E step 5).
         add_test(NAME vulkan_studio_render_smoke COMMAND gravastar_studio --render-smoke)
-        set_tests_properties(vulkan_studio_render_smoke PROPERTIES TIMEOUT 300)
+        add_test(NAME vulkan_studio_render_smoke_fast COMMAND gravastar_studio --render-smoke --maths fast)
+        set_tests_properties(vulkan_studio_render_smoke vulkan_studio_render_smoke_fast
+            PROPERTIES TIMEOUT 300)
         set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
+            vulkan_studio_render_smoke_fast
             vulkan_metric_fp32 vulkan_ray_fp32 PROPERTIES LABELS desktop)
         if(GRAVASTAR_SANITIZERS)
             # Measured 2026-11-23: every LeakSanitizer report in these tests is
             # allocated inside the run-time-loaded GPU driver or libdbus, not in
             # project code. Address and undefined-behavior checks stay on.
             set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
-                vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
-                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy
+                vulkan_studio_render_smoke_fast vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
+                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag
                 # Same driver/libdbus allocations (checked 2026-11-25 on part1).
                 recording_gpu_part1 recording_gpu_part2 recording_gpu_verify
                 PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")

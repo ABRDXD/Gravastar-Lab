@@ -205,6 +205,7 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
                                                   count * output_stride * sizeof(Real),
                                                   static_cast<std::uint32_t>((count + 63) / 64));
                 out.gpu_milliseconds += result.gpu_milliseconds;
+                out.preparation_milliseconds += result.preparation_milliseconds;
                 std::vector<Real> values(count * output_stride);
                 std::memcpy(values.data(), result.output.data(), result.output.size());
                 for (std::size_t r = 0; r < count; ++r) {

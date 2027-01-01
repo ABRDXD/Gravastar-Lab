@@ -209,6 +209,34 @@ compute context's limits of 16384 workgroups and a 30-second fence deadline;
 a 4096-ray FP64 batch of these scenes takes about 0.5 s. Each ray is bounded
 by the scene's attempt and affine budgets.
 
+Each kernel's pipeline is built once per `ComputeContext` and reused. It used
+to be rebuilt for every batch. Measured 2026-12-31 on Mesa llvmpipe (a software
+Vulkan driver, 4 CPU threads), studio at 256x192, wall time to a finished
+image, together with computing the camera frame once per image:
+
+| Build | Wall time | GPU time |
+| --- | ---: | ---: |
+| Before, FP64 | 39.3 s | 2.7 s |
+| After, FP64 (Accurate) | 4.0 s | 2.5 s |
+| After, FP32 at 1e-6 (Fast) | 2.1 s | 0.7 s |
+
+The FP64 image is byte-identical before and after. At 128x96 the ray reports of
+both star scenes are identical too, in FP64 and FP32. A driver with its own shader cache gains less from the reuse.
+
+The same image on the RTX 3050 laptop (2026-12-31, read off the studio's Render
+panel, one run each, no "before" run):
+
+| Setting | Wall time | GPU time | CPU re-traces |
+| --- | ---: | ---: | ---: |
+| Fast, first run after the build | 1.7 s | 0.09 s | 39 |
+| Fast, later launch | 0.4 s | 0.11 s | 39 |
+| Accurate | 8.5 s | 7.87 s | 2 |
+
+The 1.3 s between the two Fast runs is probably the driver compiling and then
+caching the kernels. Accurate is limited by the FP64 kernel itself. These runs
+predate colouring the pixels on several threads, which on llvmpipe cut the
+time outside the GPU in a warm Fast image from 0.31 s to about 0.18 s.
+
 ## Not covered
 
 No nonterminal events (shell joins) on the GPU; they never affect a path. The FP32 build is the recording path (`RECORDING.md`) and does not meet

@@ -26,6 +26,7 @@ class GpuTracer final {
     struct Result {
         std::vector<Ray> rays;
         double gpu_milliseconds{};
+        double preparation_milliseconds{}; // building kernels, first use only
         double fallback_seconds{}; // wall time of the CPU re-traces
         std::array<std::size_t, 7> fallback{};
         bool cancelled{};
