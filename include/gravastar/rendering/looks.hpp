@@ -5,6 +5,7 @@
 // redshifts and intensities come from the tracer; colours, glow, disk
 // streaks, stars and clouds are for looks only.
 #include "gravastar/optics/scene.hpp"
+#include "gravastar/rendering/effects.hpp"
 #include <array>
 #include <cstdint>
 #include <span>
@@ -26,6 +27,8 @@ std::string_view look_label(Look);
 // escape radius. Geometry, spin and disk motion stay the scene's. plain
 // returns the scene unchanged. Throws if the disk has no stable orbits.
 optics::Scene look_view(const optics::Scene &, Look);
+// The same look from a low, tilted camera close to a wider disk.
+optics::Scene low_shot(const optics::Scene &);
 
 // What a look needs to know about one ray.
 struct LightSample {
@@ -75,7 +78,19 @@ std::vector<StarImage> place_stars(const LightMap &, std::span<const Star>, unsi
 struct DevelopOptions {
     bool stars{true};   // off while an image is still being refined
     unsigned threads{}; // 0: all hardware threads; never changes the result
+    Effects effects{};  // ignored by plain; radio has its own beam and ramp
 };
-// RGBA8 image (0xAABBGGRR) of the map in one look.
+// RGBA8 image (0xAABBGGRR) of the map in one look: light_image() followed by
+// finish_image(), or the stored diagnostic colours for plain.
 std::vector<std::uint32_t> develop(const LightMap &, Look, DevelopOptions = {});
+// Linear light of every pixel with stars and sparks, before glow and film.
+// Uses only the detail, sparks and sky effects. Not for plain.
+std::vector<LinearColour> light_image(const LightMap &, Look, DevelopOptions = {});
+// Averages n x n rays into one pixel. Bright rays count less, so an edge
+// against very bright gas stays smooth after the film curve.
+std::vector<LinearColour> average_light(const std::vector<LinearColour> &, int width, int height,
+                                        int n, unsigned threads = 0);
+// The remaining effects, or beam and colour ramp for radio.
+std::vector<std::uint32_t> finish_image(std::vector<LinearColour>, int width, int height, Look,
+                                        const Effects &, unsigned threads = 0);
 } // namespace gravastar::rendering

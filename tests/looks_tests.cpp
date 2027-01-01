@@ -7,6 +7,7 @@
 #include "gravastar/tools/testing.hpp"
 #include "gravastar/optics/chart.hpp"
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <set>
 
@@ -130,5 +131,77 @@ int main() {
     const auto before = r::develop(map, r::Look::gold);
     map.edge_samples.assign(4 * map.edges.size(), r::LightSample{});
     GRAVASTAR_REQUIRE(r::develop(map, r::Look::gold) != before, "edge samples are used");
+
+    // 4. Effects: only for looks, so never in plain and never in the light data.
+    s = r::look_view(scene("optics_keplerian_stars_v1.json"), r::Look::gold);
+    s.width = 96;
+    s.height = 54;
+    map = trace(s).map;
+    map.edges = r::find_edges(map);
+    map.edge_samples.assign(4 * map.edges.size(), r::LightSample{});
+    for (std::size_t i = 0; i < map.edge_samples.size(); ++i)
+        map.edge_samples[i] = map.samples[map.edges[i / 4]];
+    const auto samples = map.samples;
+    const auto natural = r::develop(map, r::Look::gold);
+    const auto cinematic = r::effect_preset(r::EffectPreset::cinematic);
+    GRAVASTAR_REQUIRE(r::effect_preset(r::EffectPreset::natural) == r::Effects{},
+                      "natural is the look as designed");
+    GRAVASTAR_REQUIRE(r::develop(map, r::Look::plain, {.effects = cinematic}) ==
+                          r::develop(map, r::Look::plain),
+                      "plain never uses effects");
+    const auto film = r::develop(map, r::Look::gold, {.threads = 1, .effects = cinematic});
+    GRAVASTAR_REQUIRE(film != natural && film == r::develop(map, r::Look::gold,
+                                                            {.threads = 5, .effects = cinematic}),
+                      "effects show, and do not depend on the thread count");
+    for (const auto &c : r::effect_controls) {
+        r::Effects fx;
+        if (c.value == &r::Effects::hue)
+            fx.grade = 1; // the hue only matters with a grade
+        const auto base = r::develop(map, r::Look::gold, {.effects = fx});
+        fx.*c.value = c.high;
+        GRAVASTAR_REQUIRE(r::develop(map, r::Look::gold, {.effects = fx}) != base,
+                          "every slider does something");
+        fx.on = false;
+        r::Effects off;
+        off.on = false;
+        GRAVASTAR_REQUIRE(r::develop(map, r::Look::gold, {.effects = fx}) ==
+                              r::develop(map, r::Look::gold, {.effects = off}),
+                          "switched off means no effect at all");
+        fx.*c.value = c.high + 1e6F;
+        GRAVASTAR_REQUIRE(r::clamped(fx).*c.value == c.high, "clamped to the range");
+        fx.*c.value = std::numeric_limits<float>::quiet_NaN();
+        GRAVASTAR_REQUIRE(r::clamped(fx).*c.value == r::Effects{}.*c.value, "no NaN");
+    }
+    for (std::size_t i = 0; i < samples.size(); ++i)
+        GRAVASTAR_REQUIRE(map.samples[i].redshift == samples[i].redshift &&
+                              map.samples[i].intensity == samples[i].intensity,
+                          "effects must not touch the light data");
+    const std::vector<r::LinearColour> even(std::size_t(8 * 6), {.25F, .5F, 2.F});
+    const auto averaged = r::average_light(even, 8, 6, 2);
+    GRAVASTAR_REQUIRE(averaged.size() == 12, "two rays per side give a quarter of the pixels");
+    for (const auto &c : averaged)
+        for (std::size_t k = 0; k < 3; ++k)
+            GRAVASTAR_REQUIRE(std::abs(c[k] - even[0][k]) < 1e-5F, "an even image stays even");
+
+    // 5. Framing turns and shifts the camera; it is never a different camera.
+    auto turned = s;
+    turned.roll = std::numbers::pi;
+    for (int y : {0, 20, 53})
+        for (int x : {0, 31, 95}) {
+            const auto a = o::scene_sight(s, x, y), b = o::scene_sight(turned, 95 - x, 53 - y);
+            for (std::size_t k = 0; k < 3; ++k)
+                GRAVASTAR_REQUIRE(std::abs(a[k] - b[k]) < 1e-14, "half a turn swaps the corners");
+        }
+    auto shifted = s;
+    shifted.shift_up = 2; // one picture height
+    GRAVASTAR_REQUIRE(std::abs(o::scene_sight(shifted, 5, 53)[1] -
+                               (o::scene_sight(s, 5, 0)[1] - 2 * std::tan(s.fov / 2) / 54)) < 1e-14,
+                      "a shift of two half heights lands on the next picture");
+    auto low = r::low_shot(s);
+    low.width = 96;
+    low.height = 54;
+    GRAVASTAR_REQUIRE(low.geometry.spin == s.geometry.spin && low.disk_motion == s.disk_motion &&
+                          trace(low).unresolved == 0,
+                      "the low view shows the same object and every ray resolves");
     std::cout << "PASS: looks\n";
 }

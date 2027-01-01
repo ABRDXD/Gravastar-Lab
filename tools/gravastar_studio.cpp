@@ -19,6 +19,7 @@
 #include <optional>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 int integer(std::string_view text) {
@@ -74,6 +75,8 @@ int main(int argc, char **argv) {
         std::optional<std::array<int, 2>> start_inspect;
         std::optional<gravastar::studio::Maths> start_maths;
         std::optional<gravastar::rendering::Look> start_look;
+        gravastar::rendering::Effects effects; // the default is each look as designed
+        bool low_view{};
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg(argv[i]);
             if (arg == "--help") {
@@ -84,6 +87,8 @@ int main(int argc, char **argv) {
                              "--camera r,theta,phi: start camera (clamped to the orbit limits)\n"
                              "--maths fast|accurate: FP32 preview (default) or FP64 reference\n"
                              "--look gold|glass|blue|radio|plain: colours and starting view (default gold)\n"
+                             "--effects off|natural|cinematic: camera and film effects (default natural)\n"
+                             "--view look|low: the look's own view, or a low, tilted camera\n"
                              "--rows 96|192|288|384|720|1080: start resolution\n"
                              "--until-finished: close when the image is complete (with --screenshot,\n"
                              "  saves it first); prints the timings\n"
@@ -138,6 +143,18 @@ int main(int argc, char **argv) {
                     throw std::invalid_argument("--maths must be fast or accurate");
             } else if (arg == "--look") {
                 start_look = gravastar::rendering::parse_look(value);
+            } else if (arg == "--effects") {
+                const auto &all = gravastar::rendering::all_effect_presets;
+                const auto preset = std::find_if(all.begin(), all.end(), [&](auto p) {
+                    return gravastar::rendering::preset_key(p) == value;
+                });
+                if (preset == all.end())
+                    throw std::invalid_argument("--effects must be off, natural or cinematic");
+                effects = gravastar::rendering::effect_preset(*preset);
+            } else if (arg == "--view") {
+                if (value != "look" && value != "low")
+                    throw std::invalid_argument("--view must be look or low");
+                low_view = value == "low";
             } else if (arg == "--inspect") {
                 std::array<int, 2> xy{};
                 if (std::sscanf(std::string(value).c_str(), "%d,%d", &xy[0], &xy[1]) != 2)
@@ -185,8 +202,16 @@ int main(int argc, char **argv) {
                                                      : gravastar::rendering::Look::gold);
         bool keep_view = false; // changing the look only recolours the image
         std::optional<gravastar::optics::Scene> file_scene = scene; // as loaded
+        // The view a look starts with. Plain keeps the scene file's own.
+        auto starting_view = [&](const gravastar::optics::Scene &file,
+                                 gravastar::rendering::Look next) {
+            const auto s = gravastar::rendering::look_view(file, next);
+            return low_view && next != gravastar::rendering::Look::plain
+                       ? gravastar::rendering::low_shot(s)
+                       : s;
+        };
         if (scene)
-            scene = gravastar::rendering::look_view(*file_scene, look);
+            scene = starting_view(*file_scene, look);
         gravastar::platform::Window window(
             width, height, "GravastarLab | Vulkan presentation diagnostic | Esc to close");
         Interface interface(window.native_handle());
@@ -242,7 +267,7 @@ int main(int argc, char **argv) {
             return s;
         };
         auto restart = [&] {
-            render->start({current_scene(), maths, scene_path.filename().string(), look});
+            render->start({current_scene(), maths, scene_path.filename().string(), look, effects});
         };
         // A look brings its own camera and disk, which needs a new trace. With
         // keep_view only the colours change and nothing is traced again.
@@ -251,10 +276,10 @@ int main(int argc, char **argv) {
             try {
                 if (keep_view) {
                     look = next;
-                    render->set_look(look);
+                    render->set_look(look, effects);
                     return;
                 }
-                scene = gravastar::rendering::look_view(*file_scene, next);
+                scene = starting_view(*file_scene, next);
                 look = next;
                 home = {scene->position[1], scene->position[2], scene->position[3]};
                 camera = home;
@@ -294,6 +319,8 @@ int main(int argc, char **argv) {
             clamp_camera();
             restart();
         }
+        gravastar::studio::PictureChoice picture;
+        std::uint64_t timed_generation = 0;
         std::vector<std::uint32_t> view;
         int view_width = 0, view_height = 0;
         std::cout << "device=" << renderer.device().name
@@ -387,7 +414,7 @@ int main(int argc, char **argv) {
                             look = look == gravastar::rendering::Look::blue
                                        ? gravastar::rendering::Look::gold
                                        : gravastar::rendering::Look::blue;
-                            render->set_look(look);
+                            render->set_look(look, effects);
                         }
                         next(Step::recoloured);
                     }
@@ -520,7 +547,7 @@ int main(int argc, char **argv) {
                                                       int(i) == scene_index)) {
                                     try {
                                         auto next = gravastar::studio::load_scene(scenes[i].path);
-                                        scene = gravastar::rendering::look_view(next, look);
+                                        scene = starting_view(next, look);
                                         file_scene = next;
                                         scene_path = scenes[i].path;
                                         scene_index = static_cast<int>(i);
@@ -560,6 +587,13 @@ int main(int argc, char **argv) {
                         ImGui::EndCombo();
                     }
                     ImGui::Checkbox("Keep my camera and disk when I change look", &keep_view);
+                    ImGui::BeginDisabled(look == gravastar::rendering::Look::plain);
+                    if (ImGui::Checkbox("Low, tilted camera close to the disk", &low_view)) {
+                        const bool keep = std::exchange(keep_view, false);
+                        change_look(look);
+                        keep_view = keep;
+                    }
+                    ImGui::EndDisabled();
                     const char *labels[] = {"96 rows",  "192 rows", "288 rows",
                                             "384 rows", "720 rows", "1080 rows"};
                     if (ImGui::Combo("Resolution", &quality, labels, 6))
@@ -618,8 +652,9 @@ int main(int argc, char **argv) {
                         ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
                                     st.rays_done, st.seconds);
                     ImGui::Text("GPU time %.2f s", st.gpu_milliseconds / 1000);
-                    ImGui::Text("CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
-                                st.light_seconds, st.all_colour_seconds, st.fallback_seconds);
+                    ImGui::TextWrapped("CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
+                                       st.light_seconds, st.all_colour_seconds,
+                                       st.fallback_seconds);
                     // Only a kernel's first use costs real time; later images reuse it.
                     if (st.preparation_milliseconds > 10)
                         ImGui::Text("One-time setup: %.2f s (included above)",
@@ -639,10 +674,32 @@ int main(int argc, char **argv) {
                     gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
                                                      scene_path.filename().string(), look);
                     gravastar::studio::label_strip(
-                        *scene, look, maths == gravastar::studio::Maths::fast);
+                        *scene, look, effects, maths == gravastar::studio::Maths::fast);
                     if (gravastar::studio::emission_panel(*scene, saved_background,
                                                           emission_message))
                         restart();
+                    if (gravastar::studio::effects_panel(look, effects))
+                        render->set_look(look, effects);
+                    // Times of finished views predict how long a picture takes.
+                    if (st.finished && st.generation != timed_generation) {
+                        timed_generation = st.generation;
+                        picture.seconds_per_ray[std::size_t(maths)] =
+                            (st.seconds - st.preparation_milliseconds / 1000) /
+                            double(st.rays_done + st.edge_rays);
+                    }
+                    switch (gravastar::studio::picture_panel(picture, render->still_status())) {
+                    case gravastar::studio::PictureAction::render: {
+                        const auto size = gravastar::studio::picture_size(picture);
+                        render->start_still({{current_scene(), look, effects, size[0], size[1],
+                                              gravastar::studio::picture_rays(picture)},
+                                             picture.maths,
+                                             scene_path.filename().string(),
+                                             gravastar::studio::picture_path(look)});
+                        break;
+                    }
+                    case gravastar::studio::PictureAction::cancel: render->cancel_still(); break;
+                    case gravastar::studio::PictureAction::none: break;
+                    }
                     gravastar::studio::inspection_panel(inspection);
                     gravastar::studio::recording_panel();
                 }

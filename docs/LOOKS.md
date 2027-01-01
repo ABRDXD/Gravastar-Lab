@@ -48,6 +48,48 @@ The studio always shows these labels in a strip at the bottom.
   my camera and disk when I change look" only the colours are redone. The one
   exception is leaving `plain`, which also traces the missing edge rays.
 
+## Effects
+
+Camera and film tricks on the finished colours, after the tracer: **only for
+looks, none of it physics.** They change no ray, redshift or intensity, and
+changing one traces nothing again. `plain` and `radio` have none. Code:
+`src/rendering/effects.cpp`.
+
+| Slider | What it does |
+| --- | --- |
+| Exposure | More or less light, in camera stops |
+| Glow, Haze | Light bleeding around bright gas; a very wide, faint version of it |
+| Gas detail | Finer streaks in the disk |
+| Sparks | Bright made-up specks that lie in the disk and are bent and dimmed like it |
+| Sky clouds | Brightness of the clouds behind |
+| Contrast | Deeper blacks |
+| One colour, Colour | Pull every colour towards one hue |
+| Colour fringes, Dark corners, Film grain | Flaws of real lenses and film |
+
+Natural is every look as designed: the same image, byte for byte, as before
+effects existed. Off removes the glow too. Cinematic is a strong preset.
+
+"Low, tilted camera" puts the camera at r = 24, theta = 84.3 deg, turned 9 deg,
+with a disk from 3 to 16. Rays are traced for that camera; it is not a crop.
+
+## Saving a picture
+
+The studio's **Render picture** button and `gravastar_still` make the same
+picture of any size with 1 to 64 rays per pixel, averaged before the glow:
+
+```
+gravastar_still --out gold.png --shot low --effects cinematic --maths fast
+gravastar_still --out big.png --look blue --size 3840x2160 --rays 2
+```
+
+`--help` lists the rest. Beside `gold.png` comes `gold.json`: the scene, camera,
+maths, effects, and what is calculated and what is only for looks. A picture is
+never overwritten, and a cancelled one leaves no file. One that needs more
+memory than is free is refused before it starts: 4K with 16 rays per pixel needs
+9.5 GB. `gravastar_still` uses Accurate maths unless told otherwise; the studio
+starts with Fast and shows an estimate, because Accurate takes far longer on
+most cards.
+
 ## Measured
 
 Mesa llvmpipe, a software Vulkan driver on 4 CPU threads. **Not RTX 3050
@@ -86,6 +128,10 @@ and varies between runs):
 The Render panel and the line printed on exit list this time: light (aiming
 rays, redshift, brightness), colours, and CPU re-traces.
 
+A saved picture on the same machine, 1920x1080 with 4 rays per pixel, low
+camera, Cinematic, Fast: 33.1 s for 8,553,520 rays (GPU part 20.2 s, light 5.7 s,
+colours 2.4 s, re-traces 0.8 s).
+
 Fast against Accurate, gold at 682x384: 1.0% of pixels differ, 22 of 261,888 by
 more than 8 levels, largest 34.
 
@@ -95,11 +141,20 @@ exterior there is exact Kerr. On the CPU, 192x108 gold-view rays at tolerance
 20,736 rays, with disk radius within 4.3e-5 and sky direction within 5.3e-6.
 That is self-convergence, not an independent reference.
 
+A few rays per million circle the gravastar until their affine budget of 300
+runs out: 3 of 921,600 in the gold view at 1280x720, none in the low view, edge
+rays not counted. They are drawn black and the Render panel counts them. Which rays these are changes
+with the tolerance, as expected for light that is nearly trapped.
+
 ## Tests
 
 `looks`: star position, magnification and g^4 on known maps; plain equals the
 diagnostic mapping; the thread count does not change an image; every look's
-view resolves every ray for both the gravastar and the black hole.
+view resolves every ray for both the gravastar and the black hole; every effect
+slider changes the image, never the light data, and nothing when switched off;
+the tilted and shifted camera.
+`studio_render_drag`: saved pictures, cancel, and effects without new rays.
+`still_tool`: one small picture from the command line.
 `vulkan_studio_render_smoke_look`: the studio lifecycle in gold, then a look
 change that must not trace again.
 

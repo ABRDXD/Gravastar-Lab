@@ -78,7 +78,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 # Display looks: light data of traced rays to colours (docs/LOOKS.md). CPU only.
-add_library(gravastar_looks src/rendering/looks.cpp)
+add_library(gravastar_looks src/rendering/looks.cpp src/rendering/effects.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(gravastar_looks PUBLIC gravastar_optics nlohmann_json::nlohmann_json
     PRIVATE Threads::Threads)
@@ -381,6 +381,11 @@ if(GRAVASTAR_DESKTOP)
     target_link_libraries(gravastar_gpu_optics PUBLIC gravastar_vulkan gravastar_optics
         nlohmann_json::nlohmann_json)
 
+    # High-quality pictures, for the studio's Render button and gravastar_still.
+    add_library(gravastar_stills src/rendering/still.cpp)
+    target_link_libraries(gravastar_stills PUBLIC gravastar_gpu_optics gravastar_looks
+        gravastar_recording)
+
     add_library(gravastar_platform src/platform/Window.cpp)
     target_include_directories(gravastar_platform PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -390,8 +395,7 @@ if(GRAVASTAR_DESKTOP)
 
     add_executable(gravastar_studio tools/gravastar_studio.cpp tools/studio_render.cpp
         tools/studio_panels.cpp)
-    target_link_libraries(gravastar_studio PRIVATE gravastar_gpu_optics gravastar_looks gravastar_platform
-        gravastar_imgui)
+    target_link_libraries(gravastar_studio PRIVATE gravastar_stills gravastar_platform gravastar_imgui)
     target_compile_definitions(gravastar_studio PRIVATE
         GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
         GRAVASTAR_PRESENTATION_SHADER="${GRAVASTAR_PRESENTATION_SPV}"
@@ -401,8 +405,17 @@ if(GRAVASTAR_DESKTOP)
     add_dependencies(gravastar_studio gravastar_presentation_shader gravastar_view_shader
         gravastar_trace_shader)
 
+    add_executable(gravastar_still tools/gravastar_still.cpp)
+    target_link_libraries(gravastar_still PRIVATE gravastar_stills)
+    target_compile_definitions(gravastar_still PRIVATE
+        GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
+        GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
+        GRAVASTAR_TRACE32_SPV="${GRAVASTAR_TRACE32_SPV}")
+    add_dependencies(gravastar_still gravastar_trace_shader)
+
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        foreach(target gravastar_vulkan gravastar_gpu_optics gravastar_platform gravastar_studio)
+        foreach(target gravastar_vulkan gravastar_gpu_optics gravastar_looks gravastar_stills
+                gravastar_still gravastar_platform gravastar_studio)
             target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
             # PUBLIC so executables linking these libraries get the runtime too.
             if(GRAVASTAR_SANITIZERS)
@@ -508,7 +521,7 @@ if(GRAVASTAR_DESKTOP)
         # The studio's render worker without a window: pictures during a drag.
         add_executable(gravastar_studio_render_tests tests/studio_render_tests.cpp
             tools/studio_render.cpp)
-        target_link_libraries(gravastar_studio_render_tests PRIVATE gravastar_gpu_optics gravastar_looks)
+        target_link_libraries(gravastar_studio_render_tests PRIVATE gravastar_stills)
         target_compile_definitions(gravastar_studio_render_tests PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
@@ -516,6 +529,13 @@ if(GRAVASTAR_DESKTOP)
         add_dependencies(gravastar_studio_render_tests gravastar_trace_shader)
         add_test(NAME studio_render_drag COMMAND gravastar_studio_render_tests)
         set_tests_properties(studio_render_drag PROPERTIES TIMEOUT 300 LABELS desktop)
+        # A small picture from the command line; its folder must be empty first.
+        set(GRAVASTAR_STILL_SMOKE "${CMAKE_CURRENT_BINARY_DIR}/still-smoke")
+        add_test(NAME still_tool_clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${GRAVASTAR_STILL_SMOKE}")
+        add_test(NAME still_tool COMMAND gravastar_still --out "${GRAVASTAR_STILL_SMOKE}/low.png"
+            --size 160x90 --rays 2 --maths fast --shot low --effects cinematic)
+        set_tests_properties(still_tool_clean PROPERTIES FIXTURES_SETUP still_clean LABELS desktop)
+        set_tests_properties(still_tool PROPERTIES FIXTURES_REQUIRED still_clean LABELS desktop)
         # Needs a Wayland or X11 session.
         add_test(NAME vulkan_studio_smoke COMMAND gravastar_studio --smoke)
         # Real render path: quality change, long-job cancel, resize, minimize,
@@ -535,7 +555,7 @@ if(GRAVASTAR_DESKTOP)
             # project code. Address and undefined-behavior checks stay on.
             set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
                 vulkan_studio_render_smoke_fast vulkan_studio_render_smoke_look vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
-                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag
+                gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag still_tool
                 # Same driver/libdbus allocations (checked 2026-11-25 on part1).
                 recording_gpu_part1 recording_gpu_part2 recording_gpu_verify
                 PROPERTIES ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")

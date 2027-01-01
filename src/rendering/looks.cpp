@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gravastar/rendering/looks.hpp"
 #include "gravastar/optics/chart.hpp"
+#include "image_math.hpp"
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <map>
 #include <mutex>
 #include <numbers>
 #include <stdexcept>
-#include <thread>
 
 namespace gravastar::rendering {
 namespace o = optics;
+using namespace detail;
 namespace {
-using Colour = std::array<float, 3>;
+using Colour = LinearColour;
 using Kind = LightSample::Kind;
 
 struct Style {
@@ -36,35 +36,6 @@ Style style(Look look) {
         return {{0, 0, 1}, 0.F, {}, 0.F};
     }
 }
-std::uint64_t splitmix(std::uint64_t x) {
-    x += 0x9e3779b97f4a7c15ULL;
-    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
-    return x ^ (x >> 31);
-}
-double unit(std::uint64_t x) { return double(x >> 11) * 0x1.0p-53; }
-
-// Runs body(i) for i in [0, n) on several threads. Bodies write disjoint
-// data, so the result does not depend on the thread count.
-template <class Body> void parallel(int n, unsigned threads, const Body &body) {
-    threads = std::min<unsigned>(threads, unsigned(std::max(n, 1)));
-    if (threads <= 1) {
-        for (int i = 0; i < n; ++i)
-            body(i);
-        return;
-    }
-    std::atomic<int> next{0};
-    std::vector<std::jthread> pool;
-    for (unsigned t = 0; t < threads; ++t)
-        pool.emplace_back([&] {
-            for (int i; (i = next++) < n;)
-                body(i);
-        });
-}
-unsigned thread_count(unsigned requested) {
-    return requested ? requested : std::max(1U, std::thread::hardware_concurrency());
-}
-
 // Periodic value noise on a 64^3 lattice.
 const std::vector<float> &lattice() {
     static const auto values = [] {
@@ -153,21 +124,8 @@ Colour sky_colour(const LightSample &s, Look look, const Style &st, float footpr
     return c;
 }
 
-Colour disk_colour(const LightSample &s, Look look, const LightMap &map) {
-    if (look == Look::radio)
-        return {s.intensity, s.intensity, s.intensity};
-    const float r = s.radius, inner = float(map.disk_inner), outer = float(map.disk_outer);
-    // Streaks wound up by orbital shear. The pattern is made up.
-    const float wound = s.azimuth + 44.8F / (r * std::sqrt(r));
-    auto streak = [&](float fr, float fp, float shift) {
-        return clouds({r * fr, std::cos(wound) * fp + shift, std::sin(wound) * fp + shift}, 5);
-    };
-    const float texture = std::clamp(.35F + 2 * (streak(5, 1.6F, 9) - .32F), .12F, 2.2F) *
-                          std::clamp(.6F + 1.2F * (streak(1.6F, 2.4F, 40) - .2F), .3F, 2.F);
-    const float edge =
-        std::pow(std::clamp((outer - r) / (outer - inner) / .55F, 0.F, 1.F), 1.3F) *
-        std::clamp((r - inner) / .10F, 0.F, 1.F);
-    const float heat = std::pow(inner / r, .75F) * s.redshift;
+// Colour of the disk's gas. heat 1 is gas at rest at the inner edge.
+Colour hot_gas(Look look, float heat) {
     Colour c, tint;
     float gain;
     if (look == Look::blue) {
@@ -184,48 +142,42 @@ Colour disk_colour(const LightSample &s, Look look, const LightMap &map) {
         gain = 4.6F;
     }
     for (std::size_t k = 0; k < 3; ++k)
-        c[k] *= tint[k] * s.intensity * texture * edge * gain;
+        c[k] *= tint[k] * gain;
     return c;
 }
-
-// Gaussian blur of one channel as three running-mean passes in each
-// direction, so the cost does not grow with sigma. Edges repeat.
-void blur(std::vector<float> &image, int w, int h, double sigma) {
-    const int radius = std::max(1, int(std::lround((std::sqrt(4 * sigma * sigma + 1) - 1) / 2)));
-    const float scale = 1.F / float(2 * radius + 1);
-    std::vector<float> line(std::size_t(std::max(w, h)));
-    for (int pass = 0; pass < 3; ++pass)
-        for (int y = 0; y < h; ++y) {
-            float *row = image.data() + std::size_t(y) * w;
-            double sum = 0;
-            for (int k = -radius; k <= radius; ++k)
-                sum += row[std::clamp(k, 0, w - 1)];
-            for (int x = 0; x < w; ++x) {
-                line[std::size_t(x)] = float(sum) * scale;
-                sum += double(row[std::min(x + radius + 1, w - 1)]) - row[std::max(x - radius, 0)];
-            }
-            std::copy_n(line.begin(), w, row);
-        }
-    std::vector<double> sums(static_cast<std::size_t>(w));
-    std::vector<float> out(image.size());
-    for (int pass = 0; pass < 3; ++pass) {
-        auto row = [&](int y) { return image.data() + std::size_t(std::clamp(y, 0, h - 1)) * w; };
-        std::fill(sums.begin(), sums.end(), 0.0);
-        for (int k = -radius; k <= radius; ++k)
-            for (int x = 0; x < w; ++x)
-                sums[std::size_t(x)] += row(k)[x];
-        for (int y = 0; y < h; ++y) {
-            const float *in = row(y + radius + 1), *gone = row(y - radius);
-            float *to = out.data() + std::size_t(y) * w;
-            for (int x = 0; x < w; ++x) {
-                to[x] = float(sums[std::size_t(x)]) * scale;
-                sums[std::size_t(x)] += double(in[x]) - gone[x];
-            }
-        }
-        image.swap(out);
-    }
+// Thin, wavy filaments along the orbits. `footprint` is the radial size of a
+// pixel, so filaments too thin for the picture fade instead of flickering.
+float fine_gas(float r, float wound, float footprint) {
+    const float x = std::cos(wound), y = std::sin(wound);
+    const float bend = clouds({r * .9F, x * 2.5F + 60, y * 2.5F + 60}, 4) - .5F;
+    const float u = r + 1.1F * bend;
+    const float thread = clouds({u * 9, x * 2.2F + 71, y * 2.2F + 71}, 6, footprint * 9);
+    const float clump = clouds({u * 1.3F, x * 5 + 83, y * 5 + 83}, 5, footprint * 1.3F);
+    return std::clamp(std::exp(9 * (thread - .5F) + 5 * (clump - .5F)), .04F, 6.F);
 }
-
+Colour disk_colour(const LightSample &s, Look look, const LightMap &map, float detail,
+                   float footprint) {
+    if (look == Look::radio)
+        return {s.intensity, s.intensity, s.intensity};
+    const float r = s.radius, inner = float(map.disk_inner), outer = float(map.disk_outer);
+    // Streaks wound up by orbital shear. The pattern is made up.
+    const float wound = s.azimuth + 44.8F / (r * std::sqrt(r));
+    auto streak = [&](float fr, float fp, float shift) {
+        return clouds({r * fr, std::cos(wound) * fp + shift, std::sin(wound) * fp + shift}, 5);
+    };
+    float texture = std::clamp(.35F + 2 * (streak(5, 1.6F, 9) - .32F), .12F, 2.2F) *
+                          std::clamp(.6F + 1.2F * (streak(1.6F, 2.4F, 40) - .2F), .3F, 2.F);
+    if (detail > 0)
+        texture = std::lerp(texture, fine_gas(r, wound, footprint), detail);
+    const float edge =
+        std::pow(std::clamp((outer - r) / (outer - inner) / .55F, 0.F, 1.F), 1.3F) *
+        std::clamp((r - inner) / .10F, 0.F, 1.F);
+    const float heat = std::pow(inner / r, .75F) * s.redshift;
+    auto c = hot_gas(look, heat);
+    for (auto &x : c)
+        x *= s.intensity * texture * edge;
+    return c;
+}
 // 90,000 made-up stars, denser along the cloud band.
 std::vector<Star> make_stars(const Style &st) {
     constexpr std::size_t count = 90000;
@@ -281,12 +233,6 @@ const Sky &sky_for(Look look) { // made once per look, then kept
     static std::map<Look, Sky> cache;
     std::lock_guard lock(mutex);
     return cache.try_emplace(look, style(look)).first->second;
-}
-std::uint32_t pack(const Colour &c) {
-    std::uint32_t out = 0xff000000U;
-    for (std::size_t k = 0; k < 3; ++k)
-        out |= std::uint32_t(std::lround(255 * std::clamp(c[k], 0.F, 1.F))) << (8 * k);
-    return out;
 }
 } // namespace
 
@@ -362,6 +308,27 @@ o::Scene look_view(const o::Scene &scene, Look look) {
     return s;
 }
 
+o::Scene low_shot(const o::Scene &scene) {
+    auto s = scene;
+    constexpr double degree = std::numbers::pi / 180;
+    s.position = {0, 24, 84.3 * degree, 0};
+    s.fov = 40 * degree;
+    s.roll = -9 * degree;
+    s.shift_right = .22;
+    s.shift_up = .05;
+    s.settings.outer_radius = 60;
+    s.settings.maximum_step = 1;
+    s.settings.maximum_affine = 300;
+    if (s.settings.disk) {
+        s.settings.disk_inner = 3;
+        s.settings.disk_outer = 16;
+        if (s.disk_motion == o::DiskMotion::keplerian_prograde &&
+            !o::keplerian_annulus_supported(s.geometry, 3, 16))
+            throw std::invalid_argument("this view's disk leaves the stable orbits of the scene");
+    }
+    return s;
+}
+
 LightSample light_sample(const o::Scene &s, const o::Frame &camera, const o::State &initial,
                          const o::Trace &trace) {
     LightSample out;
@@ -409,14 +376,14 @@ std::vector<std::uint32_t> find_edges(const LightMap &map) {
     auto differs = [](const LightSample &a, const LightSample &b) {
         return a.kind != b.kind || (a.kind == Kind::disk && std::abs(a.radius - b.radius) > .6F);
     };
+    auto apart = [&](std::size_t i, std::size_t j) {
+        return differs(map.samples[i], map.samples[j]);
+    };
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const std::size_t i = std::size_t(y) * w + x;
-            const auto &s = map.samples[i];
-            if ((x > 0 && differs(s, map.samples[i - 1])) ||
-                (x + 1 < w && differs(s, map.samples[i + 1])) ||
-                (y > 0 && differs(s, map.samples[i - w])) ||
-                (y + 1 < h && differs(s, map.samples[i + w])))
+            if ((x > 0 && apart(i, i - 1)) || (x + 1 < w && apart(i, i + 1)) ||
+                (y > 0 && apart(i, i - w)) || (y + 1 < h && apart(i, i + w)))
                 out.push_back(std::uint32_t(i));
         }
     return out;
@@ -495,29 +462,138 @@ std::vector<StarImage> place_stars(const LightMap &map, std::span<const Star> st
 }
 } // namespace
 
+namespace {
+// Made-up bright specks riding on the disk. As with the stars, only their
+// pattern is invented: where each one appears, how often, and how orbital
+// motion stretches it follow from the traced map of the disk.
+void add_sparks(std::vector<Colour> &light, const LightMap &map, Look look, float gain,
+                unsigned threads) {
+    const int w = map.width, h = map.height;
+    const double inner = map.disk_inner, outer = map.disk_outer;
+    if (!(outer > inner))
+        return;
+    struct Spark {
+        double x{}, y{}, r{}, bright{};
+    };
+    const double cell = .2;
+    const int cells = int(2 * outer / cell) + 2;
+    auto cell_of = [&](double v) { return std::clamp(int((v + outer) / cell), 0, cells - 1); };
+    std::vector<std::vector<Spark>> grid(std::size_t(cells) * std::size_t(cells));
+    std::uint64_t state = 0x737061726bULL;
+    auto next = [&] { return unit(splitmix(state++)); };
+    const int count = int(90 * (outer * outer - inner * inner));
+    for (int i = 0; i < count; ++i) {
+        const double r = std::sqrt(std::lerp(inner * inner, outer * outer, next())),
+                     phi = 2 * std::numbers::pi * next(), bright = next();
+        const Spark spark{r * std::cos(phi), r * std::sin(phi), r,
+                          std::min(40.0, .35 * std::pow(1 - bright, -1 / .95))};
+        grid[std::size_t(cell_of(spark.x)) * cells + cell_of(spark.y)].push_back(spark);
+    }
+    struct Streak {
+        float x, y, dx, dy, flux; // image centre, half length in pixels, light per pixel
+        float radius, redshift;
+    };
+    std::vector<std::vector<Streak>> rows(std::size_t(std::max(0, h - 1)));
+    const double scale = h / 720.0;
+    parallel(h - 1, threads, [&](int y) {
+        for (int x = 0; x + 1 < w; ++x)
+            for (int half = 0; half < 2; ++half) {
+                const std::array<std::array<int, 2>, 3> at{
+                    {{x + half, y + half}, {x + 1, y}, {x, y + 1}}};
+                std::array<const LightSample *, 3> s{};
+                std::array<double, 3> px{}, py{};
+                bool disk = true;
+                for (std::size_t m = 0; m < 3; ++m) {
+                    s[m] = &map.samples[std::size_t(at[m][1]) * w + at[m][0]];
+                    disk = disk && s[m]->kind == Kind::disk;
+                    px[m] = s[m]->radius * std::cos(s[m]->azimuth);
+                    py[m] = s[m]->radius * std::sin(s[m]->azimuth);
+                }
+                if (!disk)
+                    continue;
+                const double ax = px[1] - px[0], ay = py[1] - py[0], bx = px[2] - px[0],
+                             by = py[2] - py[0], area = ax * by - ay * bx;
+                if (std::abs(area) < 1e-12 || std::hypot(ax, ay) > 1 || std::hypot(bx, by) > 1)
+                    continue; // folded or not resolved here
+                const auto [lowx, highx] = std::minmax({px[0], px[1], px[2]});
+                const auto [lowy, highy] = std::minmax({py[0], py[1], py[2]});
+                for (int a = cell_of(lowx); a <= cell_of(highx); ++a)
+                    for (int b = cell_of(lowy); b <= cell_of(highy); ++b)
+                        for (const auto &p : grid[std::size_t(a) * cells + b]) {
+                            const double u1 = ((p.x - px[0]) * by - (p.y - py[0]) * bx) / area,
+                                         u2 = (ax * (p.y - py[0]) - ay * (p.x - px[0])) / area,
+                                         u0 = 1 - u1 - u2;
+                            if (u0 < 0 || u1 < 0 || u2 < 0)
+                                continue;
+                            // One step along the orbit, seen in the image.
+                            const double step = .035 * std::sqrt(inner / p.r);
+                            const double ox = -p.y / p.r * step, oy = p.x / p.r * step;
+                            const double v1 = (ox * by - oy * bx) / area,
+                                         v2 = (ax * oy - ay * ox) / area;
+                            const double limit = 14 * scale;
+                            double dx = (at[1][0] - at[0][0]) * v1 + (at[2][0] - at[0][0]) * v2,
+                                   dy = (at[1][1] - at[0][1]) * v1 + (at[2][1] - at[0][1]) * v2;
+                            const double length = std::hypot(dx, dy);
+                            if (length > limit)
+                                dx *= limit / length, dy *= limit / length;
+                            const double g = u0 * s[0]->redshift + u1 * s[1]->redshift + u2 * s[2]->redshift;
+                            rows[std::size_t(y)].push_back(
+                                {float(u0 * at[0][0] + u1 * at[1][0] + u2 * at[2][0]),
+                                 float(u0 * at[0][1] + u1 * at[1][1] + u2 * at[2][1]), float(dx),
+                                 float(dy), float(p.bright * g * g * g * g * std::pow(inner / p.r, 2.2)),
+                                 float(p.r), float(g)});
+                        }
+            }
+    });
+    const double sigma = .55 * std::max(scale, .9);
+    for (const auto &row : rows)
+        for (const auto &s : row) {
+            const float heat = std::pow(float(inner) / s.radius, .75F) * s.redshift;
+            const auto c = look == Look::blue ? glow(30000 * heat)
+                                              : glow(5200 * std::sqrt(std::clamp(heat, .2F, 1.6F)));
+            const double length = std::hypot(s.dx, s.dy), reach = 3 * sigma;
+            const double tx = length > 0 ? s.dx / length : 1, ty = length > 0 ? s.dy / length : 0;
+            const float peak = .30F * gain * s.flux;
+            for (int y = int(std::floor(s.y - std::abs(s.dy) - reach)); y <= s.y + std::abs(s.dy) + reach; ++y)
+                for (int x = int(std::floor(s.x - std::abs(s.dx) - reach)); x <= s.x + std::abs(s.dx) + reach; ++x) {
+                    if (x < 0 || y < 0 || x >= w || y >= h)
+                        continue;
+                    const std::size_t i = std::size_t(y) * w + x;
+                    if (map.samples[i].kind != Kind::disk)
+                        continue;
+                    const double along = (x - s.x) * tx + (y - s.y) * ty,
+                                 across = (y - s.y) * tx - (x - s.x) * ty,
+                                 past = std::max(0.0, std::abs(along) - length);
+                    const float f = peak * float(std::exp(-(across * across + past * past) / (2 * sigma * sigma)));
+                    for (std::size_t k = 0; k < 3; ++k)
+                        light[i][k] += c[k] * f;
+                }
+        }
+}
+} // namespace
+
 std::vector<StarImage> place_stars(const LightMap &map, std::span<const Star> stars,
                                    unsigned threads, double cap, double span) {
     return place_stars(map, stars, StarIndex(stars), threads, cap, span);
 }
 
-std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOptions options) {
+std::vector<LinearColour> light_image(const LightMap &map, Look look, DevelopOptions options) {
+    if (look == Look::plain)
+        throw std::invalid_argument("the plain look has no light image");
     const int w = map.width, h = map.height;
     const std::size_t n = map.samples.size();
-    std::vector<std::uint32_t> out(n);
-    if (look == Look::plain) {
-        for (std::size_t i = 0; i < n; ++i)
-            out[i] = map.samples[i].plain;
-        return out;
-    }
     const unsigned threads = thread_count(options.threads);
-    const auto st = style(look);
+    const Effects fx = clamped(options.effects);
+    const float detail = fx.on ? fx.detail : 0.F;
+    auto st = style(look);
+    st.band_gain *= fx.on ? fx.sky : 1.F;
     const double scale = h / 720.0; // blur and star sizes are given at 720 rows
     std::vector<Colour> light(n);
     auto shade = [&](const LightSample &s, float footprint) -> Colour {
         if (s.kind == Kind::sky)
             return sky_colour(s, look, st, footprint);
         if (s.kind == Kind::disk)
-            return disk_colour(s, look, map);
+            return disk_colour(s, look, map, detail, footprint);
         return {};
     };
     auto footprint = [&](int x, int y) {
@@ -525,14 +601,19 @@ std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOption
         const auto &s = map.samples[i];
         float size = 0;
         auto step = [&](const LightSample &q) {
-            if (q.kind == Kind::sky)
+            if (q.kind != s.kind)
+                return;
+            if (s.kind == Kind::disk)
+                size = std::max(size, std::abs(s.radius - q.radius));
+            else
                 size = std::max(size, std::hypot(s.direction[0] - q.direction[0],
                                                  s.direction[1] - q.direction[1],
                                                  s.direction[2] - q.direction[2]));
         };
-        if (s.kind == Kind::sky && x > 0)
+        const bool lit = s.kind == Kind::sky || (s.kind == Kind::disk && detail > 0);
+        if (lit && x > 0)
             step(map.samples[i - 1]);
-        if (s.kind == Kind::sky && y > 0)
+        if (lit && y > 0)
             step(map.samples[i - w]);
         return size;
     };
@@ -587,50 +668,67 @@ std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOption
         }
     }
 
-    if (look == Look::radio) {
-        std::vector<float> beam(n);
-        for (std::size_t i = 0; i < n; ++i)
-            beam[i] = light[i][0];
-        blur(beam, w, h, 13 * scale);
-        const float top = std::max(1e-12F, *std::max_element(beam.begin(), beam.end()));
-        constexpr std::array<Colour, 6> ramp{{{0, 0, 0}, {.10F, .005F, 0}, {.42F, .05F, 0},
-                                              {.85F, .24F, .01F}, {1, .62F, .10F}, {1, .93F, .55F}}};
-        for (std::size_t i = 0; i < n; ++i) {
-            const float v = 5 * std::pow(std::clamp(beam[i] / top, 0.F, 1.F), .8F);
-            const int k = std::min(int(v), 4);
-            Colour c;
-            for (std::size_t j = 0; j < 3; ++j)
-                c[j] = std::lerp(ramp[std::size_t(k)][j], ramp[std::size_t(k) + 1][j], v - float(k));
-            out[i] = pack(c);
-        }
-        return out;
-    }
+    if (options.stars && fx.on && fx.sparks > 0 && look != Look::radio)
+        add_sparks(light, map, look, fx.sparks, threads);
+    return light;
+}
 
-    // Glow: four blurs added to the image, one task per blur and channel.
-    constexpr std::array<std::array<double, 2>, 4> halos{
-        {{3, .09}, {10, .055}, {34, .04}, {90, .025}}};
-    std::array<std::vector<float>, 12> halo;
-    parallel(12, threads, [&](int task) {
-        auto &channel = halo[std::size_t(task)];
-        channel.resize(n);
-        for (std::size_t i = 0; i < n; ++i)
-            channel[i] = light[i][std::size_t(task % 3)];
-        blur(channel, w, h, halos[std::size_t(task / 3)][0] * scale);
-    });
-    parallel(h, threads, [&](int y) {
-        for (std::size_t i = std::size_t(y) * w; i < std::size_t(y + 1) * w; ++i) {
-            Colour c;
-            for (std::size_t k = 0; k < 3; ++k) {
-                float v = .86F * light[i][k];
-                for (std::size_t b = 0; b < 4; ++b)
-                    v += float(halos[b][1]) * halo[3 * b + k][i];
-                // Filmic curve: soft shoulder instead of hard clipping.
-                v = v * (2.51F * v + .03F) / (v * (2.43F * v + .59F) + .14F);
-                c[k] = std::pow(std::clamp(v, 0.F, 1.F), 1 / 2.2F);
-            }
-            out[i] = pack(c);
+std::vector<LinearColour> average_light(const std::vector<LinearColour> &light, int w, int h, int n,
+                                        unsigned threads) {
+    if (n < 1 || w % n || h % n || light.size() != std::size_t(w) * std::size_t(h))
+        throw std::invalid_argument("picture size must be a multiple of the rays per side");
+    const int ow = w / n, oh = h / n;
+    std::vector<LinearColour> out(std::size_t(ow) * oh);
+    parallel(oh, thread_count(threads), [&](int y) {
+        for (int x = 0; x < ow; ++x) {
+            LinearColour sum{};
+            float total = 0;
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    const auto &c = light[std::size_t(y * n + j) * w + x * n + i];
+                    const float weight = 1 / (1 + std::max({c[0], c[1], c[2]}));
+                    for (std::size_t k = 0; k < 3; ++k)
+                        sum[k] += weight * c[k];
+                    total += weight;
+                }
+            for (std::size_t k = 0; k < 3; ++k)
+                out[std::size_t(y) * ow + x][k] = sum[k] / total;
         }
     });
+    return out;
+}
+
+std::vector<std::uint32_t> finish_image(std::vector<LinearColour> light, int w, int h, Look look,
+                                        const Effects &effects, unsigned threads) {
+    const std::size_t n = light.size();
+    if (look != Look::radio)
+        return expose(std::move(light), w, h, clamped(effects), threads);
+    std::vector<std::uint32_t> out(n);
+    std::vector<float> beam(n);
+    for (std::size_t i = 0; i < n; ++i)
+        beam[i] = light[i][0];
+    blur(beam, w, h, 13 * (h / 720.0));
+    const float top = std::max(1e-12F, *std::max_element(beam.begin(), beam.end()));
+    constexpr std::array<Colour, 6> ramp{{{0, 0, 0}, {.10F, .005F, 0}, {.42F, .05F, 0},
+                                          {.85F, .24F, .01F}, {1, .62F, .10F}, {1, .93F, .55F}}};
+    for (std::size_t i = 0; i < n; ++i) {
+        const float v = 5 * std::pow(std::clamp(beam[i] / top, 0.F, 1.F), .8F);
+        const int k = std::min(int(v), 4);
+        Colour c;
+        for (std::size_t j = 0; j < 3; ++j)
+            c[j] = std::lerp(ramp[std::size_t(k)][j], ramp[std::size_t(k) + 1][j], v - float(k));
+        out[i] = pack(c);
+    }
+    return out;
+}
+
+std::vector<std::uint32_t> develop(const LightMap &map, Look look, DevelopOptions options) {
+    if (look != Look::plain)
+        return finish_image(light_image(map, look, options), map.width, map.height, look,
+                            options.effects, options.threads);
+    std::vector<std::uint32_t> out(map.samples.size());
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = map.samples[i].plain;
     return out;
 }
 } // namespace gravastar::rendering

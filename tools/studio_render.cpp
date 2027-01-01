@@ -89,12 +89,14 @@ ProgressiveRender::ProgressiveRender(std::string fp64_spirv, std::string fp32_sp
 ProgressiveRender::~ProgressiveRender() {
     worker_.request_stop(); // before cancel_: run() checks them in the other order
     cancel_ = true;
+    still_progress_.cancel = true;
     wake_.notify_all();
 }
 
 void ProgressiveRender::start(RenderJob job) {
     std::lock_guard lock(mutex_);
     look_ = job.look;
+    effects_ = job.effects;
     recolour_ = false;
     pending_ = std::move(job);
     // The current job stops at its next chunk, or once its first picture is up:
@@ -104,13 +106,62 @@ void ProgressiveRender::start(RenderJob job) {
     wake_.notify_all();
 }
 
-void ProgressiveRender::set_look(rendering::Look look) {
+void ProgressiveRender::set_look(rendering::Look look, const rendering::Effects &effects) {
     std::lock_guard lock(mutex_);
     look_ = look; // a running job picks it up at its next image
-    if (pending_)
+    effects_ = effects;
+    if (pending_) {
         pending_->look = look;
+        pending_->effects = effects;
+    }
     recolour_ = true;
     wake_.notify_all();
+}
+
+void ProgressiveRender::start_still(StillJob job) {
+    std::lock_guard lock(mutex_);
+    if (still_status_.running)
+        return;
+    still_ = std::move(job);
+    still_status_ = {};
+    still_status_.running = true;
+    still_progress_.done = 0;
+    still_progress_.total = 0;
+    still_progress_.colouring = false;
+    still_progress_.cancel = false;
+    still_begin_ = std::chrono::steady_clock::now();
+    cancel_ = true; // the view's job starts over after the picture
+    wake_.notify_all();
+}
+
+void ProgressiveRender::cancel_still() { still_progress_.cancel = true; }
+
+StillStatus ProgressiveRender::still_status() const {
+    std::lock_guard lock(mutex_);
+    auto out = still_status_;
+    if (out.running) {
+        out.done = still_progress_.done;
+        out.total = still_progress_.total;
+        out.colouring = still_progress_.colouring;
+        out.seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - still_begin_).count();
+    }
+    return out;
+}
+
+void ProgressiveRender::make_still(const StillJob &job, rendering::GpuTracer &tracer) {
+    auto still = job.still;
+    still.scene = with_maths(still.scene, job.maths);
+    const auto picture = rendering::render_still(tracer, still, still_progress_);
+    std::string message = "Cancelled. No picture was saved.";
+    if (!picture.pixels.empty()) {
+        rendering::save_still(job.png, picture, still, job.name, tracer.precision(),
+                              tracer.device().name);
+        message = "Saved " + job.png.string();
+    }
+    std::lock_guard lock(mutex_);
+    still_status_.message = std::move(message);
+    still_status_.seconds = picture.seconds;
 }
 
 bool ProgressiveRender::fetch(std::vector<std::uint32_t> &pixels, int &width, int &height) {
@@ -153,19 +204,43 @@ void ProgressiveRender::run(std::stop_token stop) {
         std::uint64_t generation;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, stop, [&] { return pending_ || (recolour_ && done); });
+            wake_.wait(lock, stop, [&] { return still_ || pending_ || (recolour_ && done); });
             if (stop.stop_requested())
                 return;
+            if (still_) {
+                const auto still = std::move(*still_);
+                still_.reset();
+                lock.unlock();
+                std::string error;
+                try {
+                    make_still(still, tracer_for(still.maths));
+                } catch (const std::exception &e) {
+                    error = e.what();
+                }
+                lock.lock();
+                cancel_ = false;
+                still_status_.running = false;
+                if (!error.empty()) {
+                    still_status_.failed = true;
+                    still_status_.message = "No picture was saved: " + error;
+                }
+                continue;
+            }
             recolour_ = false;
             if (!pending_) {
                 generation = generation_;
                 lock.unlock();
+                std::string error;
                 try {
                     finish(*done, generation, tracer_for(done->maths));
                 } catch (const std::exception &e) {
-                    lock.lock();
-                    status_.error = e.what();
+                    error = e.what();
                 }
+                lock.lock();
+                if (!error.empty())
+                    status_.error = error;
+                if (still_)
+                    recolour_ = true; // a picture may have cut this short
                 continue;
             }
             done.reset();
@@ -187,8 +262,16 @@ void ProgressiveRender::run(std::stop_token stop) {
             job.scene = with_maths(job.scene, job.maths);
             map_ = rendering::make_light_map(job.scene);
             render(job, generation, tracer_for(job.maths));
-            if (status().finished && !cancel_)
+            if (status().finished && !cancel_) {
                 done = std::move(job);
+            } else {
+                std::lock_guard lock(mutex_);
+                if (still_ && !pending_) { // stopped only to make a picture: start over later
+                    job.look = look_;
+                    job.effects = effects_;
+                    pending_ = std::move(job);
+                }
+            }
         } catch (const std::exception &e) {
             std::lock_guard lock(mutex_);
             status_.error = e.what();
@@ -199,16 +282,22 @@ void ProgressiveRender::run(std::stop_token stop) {
 }
 
 bool ProgressiveRender::publish(std::uint64_t generation, bool stars, int step) {
-    const auto look = look_.load();
+    rendering::Look look;
+    rendering::DevelopOptions options{.stars = stars};
+    {
+        std::lock_guard lock(mutex_);
+        look = look_;
+        options.effects = effects_;
+    }
     const auto begin = std::chrono::steady_clock::now();
     std::vector<std::uint32_t> image;
     if (step > 1 && look != rendering::Look::plain) {
         // Unfinished: colour only the samples there are, not every copy.
         const auto small = thin_out(map_, step);
-        image = enlarge(rendering::develop(small, look, {.stars = stars}), small.width,
+        image = enlarge(rendering::develop(small, look, options), small.width,
                         small.height, step, map_.width, map_.height);
     } else {
-        image = rendering::develop(map_, look, {.stars = stars});
+        image = rendering::develop(map_, look, options);
     }
     std::lock_guard lock(mutex_);
     if (generation != generation_)
@@ -285,7 +374,12 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
 
 void ProgressiveRender::finish(const RenderJob &job, std::uint64_t generation,
                                rendering::GpuTracer &tracer) {
-    if (look_ != rendering::Look::plain && map_.edges.empty()) {
+    bool plain;
+    {
+        std::lock_guard lock(mutex_);
+        plain = look_ == rendering::Look::plain;
+    }
+    if (!plain && map_.edges.empty()) {
         // Show it now; edges and stars come next. In Fast they take a moment, so
         // a quarter of the pixels will do until then.
         if (!publish(generation, false, job.maths == Maths::fast ? 2 : 1))

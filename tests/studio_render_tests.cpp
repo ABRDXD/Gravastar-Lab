@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A camera drag restarts the studio's render on every window frame. The view
 // must keep showing a picture, and keep getting new ones, while that goes on.
+// Then the Render button's pictures, and effects on a finished view.
 #include "../tools/studio_render.hpp"
 #include <algorithm>
 #include <chrono>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 
@@ -65,7 +67,67 @@ int main() {
                       << gravastar::rendering::look_name(look) << " restarts=" << restarts
                       << " pictures=" << pictures << '\n';
         }
-        std::cout << "PASS: pictures keep coming during a drag\n";
+
+        // The Render button: a picture is saved, the view it interrupted comes
+        // back, and nothing is overwritten or left behind after a cancel.
+        namespace fs = std::filesystem;
+        const auto folder = fs::temp_directory_path() / "gravastar-studio-render-test";
+        fs::remove_all(folder);
+        auto wait = [&](auto ready, const char *what) {
+            const auto deadline = Clock::now() + std::chrono::seconds(60);
+            while (!ready()) {
+                require(Clock::now() < deadline, what);
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        };
+        auto saved = [&] { return !render.still_status().running; };
+        gs::StillJob job;
+        job.still = {scene, Look::gold, {}, 96, 54, 2};
+        job.maths = gs::Maths::fast;
+        job.name = "test";
+        job.png = folder / "picture.png";
+        render.start({scene, gs::Maths::accurate, "view", Look::gold});
+        wait([&] { return render.status().rays_done > 0; }, "the view never started");
+        render.start_still(job);
+        render.start_still(job); // ignored: one picture at a time
+        wait(saved, "the picture was never saved");
+        require(!render.still_status().failed, render.still_status().message.c_str());
+        require(fs::file_size(job.png) > 1000, "the picture is empty");
+        std::ifstream note_file(folder / "picture.json");
+        const auto note = gravastar::tools::Json::parse(note_file);
+        require(note.at("rays_per_pixel") == 4 && note.at("width") == 96 &&
+                    note.at("maths") == "fast (32-bit)" && note.at("rays") > 4 * 96 * 54,
+                "the note must say how the picture was made");
+        require(std::distance(fs::directory_iterator(folder), {}) == 2, "left-over files");
+        wait([&] { return render.status().finished; }, "the view did not come back");
+        const auto time = fs::last_write_time(job.png);
+        render.start_still(job);
+        wait(saved, "the second picture hangs");
+        require(render.still_status().failed && fs::last_write_time(job.png) == time,
+                "a picture must never be overwritten");
+        job.png = folder / "cancelled.png";
+        job.still.width = 1920;
+        job.still.height = 1080;
+        job.maths = gs::Maths::accurate;
+        render.start_still(job);
+        wait([&] { return render.still_status().done > 0; }, "the long picture never started");
+        const auto cancel = Clock::now();
+        render.cancel_still();
+        wait(saved, "cancel hangs");
+        require(Clock::now() - cancel < std::chrono::seconds(10), "cancel is slow");
+        require(!fs::exists(job.png) && !render.still_status().failed, "a cancelled picture");
+        // Effects recolour the view without tracing again.
+        const auto rays = render.status().gpu_milliseconds;
+        while (render.fetch(view, width, height)) {
+        }
+        const auto before = view;
+        render.set_look(Look::gold, gravastar::rendering::effect_preset(
+                                        gravastar::rendering::EffectPreset::cinematic));
+        wait([&] { return render.fetch(view, width, height) && view != before; }, "effects do nothing");
+        require(render.status().gpu_milliseconds == rays, "effects must not trace rays");
+        fs::remove_all(folder);
+        std::cout << "PASS: pictures keep coming during a drag; pictures are saved, cancelled and "
+                     "never overwritten\n";
         return 0;
     } catch (const std::exception &e) {
         std::cerr << "studio render: " << e.what() << '\n';
