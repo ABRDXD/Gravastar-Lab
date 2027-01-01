@@ -42,11 +42,15 @@ struct CarefulResult {
 // the first delivery.
 using RaySink = std::function<void(std::size_t index, const optics::Frame &camera,
                                    const optics::State &initial, const optics::Trace &)>;
+// Names more rays to redo in FP64, by index, after the sink has everything the
+// rule asked for. Asked again after each round until it names no new ray; rays
+// already redone are skipped.
+using MoreRays = std::function<std::vector<std::uint32_t>()>;
 // Traces one ray per pixel of `scene` at its own width and height. For several
 // rays per pixel, pass a scene that many times wider and taller. `fast` must be
 // an FP32 tracer and `accurate` an FP64 one; FP64 rays use the scene's tolerance.
 CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const optics::Scene &scene,
                             const RaySink &sink, const CarefulRule &rule = {},
-                            const std::atomic<bool> *cancel = nullptr);
+                            const std::atomic<bool> *cancel = nullptr, const MoreRays &more = {});
 inline constexpr double careful_fast_tolerance = 1e-6; // FP32 pass (docs/GPU_TRACER.md)
 } // namespace gravastar::rendering

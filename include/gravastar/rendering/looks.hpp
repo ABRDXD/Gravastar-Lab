@@ -72,6 +72,12 @@ struct StarImage {
 std::vector<StarImage> place_stars(const LightMap &, std::span<const Star>, unsigned threads,
                                    double cap = 60, double span = .2);
 
+// The rays that place the look's own stars: the corners of the pixel square
+// around every star image whose peak, in the look's linear light before glow
+// and film curve, is at least `faintest`. Sorted, each ray once. Empty for
+// looks without stars.
+std::vector<std::uint32_t> star_rays(const LightMap &, Look, double faintest, unsigned threads = 0);
+
 struct DevelopOptions {
     bool stars{true};   // off while an image is still being refined
     unsigned threads{}; // 0: all hardware threads; never changes the result

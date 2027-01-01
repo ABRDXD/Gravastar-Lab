@@ -7,12 +7,15 @@ again in FP64, stand in for a full FP64 image at 1080p?
 no ray outcome differed from full FP64 and no pixel was more than 8 levels
 off. It needed 2.2 to 3.3% of the FP64 work. It is not bit-identical.
 
-**In the glowing looks (2027-01-01), no:** every ray still ends where FP64
-says, but up to 63 pixels of a 1280×720 picture are more than 8 levels off,
-nearly all of them stars. So it can improve Fast pictures; Accurate
-pictures should keep FP64 for every ray. `rendering::trace_careful`
-(`rendering/careful.hpp`) is the reusable form. Nothing in the studio or the
-recorder uses it yet.
+**In the glowing looks (2027-01-01), nearly:** every ray ends where FP64 says,
+but the edge rule alone leaves up to 63 pixels of a 1280×720 picture more than
+8 levels off, nearly all of them stars. The light rule below removes almost all
+of them: 0 pixels in gold and blue and 1 in glass, for 8 to 11% of the FP64
+work. It is not perfect from every camera, so this improves Fast pictures, and
+Accurate pictures keep FP64 for every ray. The reusable forms are
+`rendering::trace_careful` (`rendering/careful.hpp`) and, for the looks,
+`rendering::trace_careful_light` (`rendering/careful_looks.hpp`). Nothing in the
+studio or the recorder uses them yet.
 
 ## The rule
 
@@ -82,24 +85,57 @@ of a pixel or changes whether it is drawn. With stars switched off, careful
 edges leave 10 pixels over 8 levels in glass (worst 15) and none in gold or
 blue.
 
-**A way to fix them, tried but not built.** After the edge rule, develop the
-picture with and without stars, and also redo in FP64 every ray within 2
-pixels of a star that changes it by more than 8 levels; do that twice. At
-1280×720, one picture each:
+**Flicker with the edge rule.** Six frames at 640×360, the camera turning
+0.0105 rad per frame. The error changed by more than 8 levels between two frames
+in at most 12 pixels (gold) and 15 (glass), against 28 and 31 with FP32 alone.
+The real motion changes about 12,000 and 8,000 pixels by that much.
 
-| Look | Pixels over 8 levels | Worst | Total FP64 work |
+## The light rule: stars and fine sky detail
+
+**Where the wrong stars come from.** Rays that stay outside the shell leave the
+FP32 pass with a typical direction error of 3e-7 rad, far below a pixel
+(1e-3 rad). Rays that pass through the object are off by about 1e-4 rad, and up
+to 1e-2 near its rim, where the lens also enlarges the error. FP64 at the same
+1e-6 tolerance is still off by about half as much, so much of this is step size,
+not rounding. Ending steps exactly at the shell's two radii was tried in the GPU
+kernel: it cut the FP64 error about tenfold at tolerance 1e-7 (99th percentile),
+but FP32 at 1e-6 by only a tenth, so it was not kept.
+
+`risky_light()` therefore names, after the edge rule, the sky rays whose
+direction shows in the picture:
+
+1. both sides of a fold, where neighbouring triangles of rays see the sky the
+   other way round. Star images appear and vanish there in pairs. Triangles
+   wider than 0.2, which hold no stars, count as a different side too;
+2. the four rays around every star image whose peak is at least 0.01 in the
+   look's linear light;
+3. neighbouring sky pixels more than 16 levels apart with the stars off.
+
+It repeats until nothing new is named, two or three rounds.
+
+| Picture | Edge rule: over 8 / worst | With the light rule: over 8 / worst | FP64 work |
 | --- | ---: | ---: | ---: |
-| gold | 0 | 5 | 26% |
-| glass | 14 | 15 | 18% |
+| gold, 1280×720 | 19 / 67 | 0 / 4 | 5.0% → 9.3% |
+| blue, 1280×720 | 26 / 55 | 0 / 2 | 3.8% → 7.9% |
+| glass, 1280×720 | 63 / 131 | 1 / 11 | 0.8% → 11.3% |
+| radio, 1280×720 (rule not needed) | 0 / 1 | 0 / 1 | 2.5% |
+| gold, 960×540, 2×2 rays per pixel | 11 / 39 | 0 / 3 | 3.8% → 6.3% |
+| glass, 960×540, 2×2 rays per pixel | 35 / 48 | 1 / 9 | 0.7% → 8.1% |
 
-Redoing rays whose sky direction differs from a neighbour's by more than 0.05
-rad was worse: 19 pixels left in glass for 19% of the work.
+The thresholds were chosen on the first three. These cameras were run only
+after that, at 1280×720:
 
-**Flicker.** Six frames at 640×360, the camera turning 0.0105 rad per frame.
-The error changed by more than 8 levels between two frames in at most 12
-pixels (gold) and 15 (glass), against 28 and 31 with FP32 alone. The real
-motion changes about 12,000 and 8,000 pixels by that much. Nobody has watched
-a video of it.
+| Look, r, inclination | Edge rule: over 8 / worst | With the light rule: over 8 / worst | FP64 work |
+| --- | ---: | ---: | ---: |
+| gold, 20, 34° | 47 / 69 | 0 / 4 | 11.8% |
+| glass, 18, 52° | 260 / 142 | 9 / 31 | 15.9% |
+| blue, 22, 87° | 44 / 138 | 0 / 5 | 11.0% |
+| gold, 15, 115° | 66 / 137 | 0 / 5 | 11.9% |
+
+**Flicker with the light rule:** in the same six frames, no pixel's error changed
+by more than 8 levels in gold or glass. At 640×360 it took 16 to 17% of the FP64
+work: small pictures have more stars and edges per ray. Nobody has watched a
+video of it.
 
 ## Speed on an RTX 3050
 
@@ -142,8 +178,10 @@ likely cause. `setup_s` now shows it.
 - "FP64 work" is the share of right-hand-side calls, not of time. The FP32 pass
   comes on top.
 - The first table is one ray per pixel in the plain colours, with cameras
-  between r = 6.5 and 8. The looks were measured on one picture each and
-  without their extra edge rays.
+  between r = 6.5 and 8. The looks were measured without their extra edge rays,
+  effects or thick gas.
+- The light rule has not been timed on the RTX 3050. It costs more FP64 work than
+  the edge rule timed above.
 - Two scenes. A new scene or a farther camera needs its own run.
 
 ## Commands
@@ -153,6 +191,7 @@ build/desktop-release/gravastar_edge_study --timing            # speed, no refer
 build/desktop-release/gravastar_edge_study --view edge_on      # scored against FP64
 build/desktop-release/gravastar_look_study --look glass --width 1280 --height 720
 build/desktop-release/gravastar_look_study --look gold --width 640 --height 360 --frames 6
+build/desktop-release/gravastar_look_study --look gold --width 1920 --height 1080 --timing
 ```
 
 The scored run traces the whole image in FP64 and is slow. `--timing` times

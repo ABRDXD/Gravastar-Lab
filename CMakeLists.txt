@@ -381,6 +381,10 @@ if(GRAVASTAR_DESKTOP)
     target_link_libraries(gravastar_gpu_optics PUBLIC gravastar_vulkan gravastar_optics
         nlohmann_json::nlohmann_json)
 
+    # Fast maths for the glowing looks, with risky rays redone (docs/EDGE_STUDY.md).
+    add_library(gravastar_careful_looks src/rendering/careful_looks.cpp)
+    target_link_libraries(gravastar_careful_looks PUBLIC gravastar_gpu_optics gravastar_looks)
+
     add_library(gravastar_platform src/platform/Window.cpp)
     target_include_directories(gravastar_platform PUBLIC
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -459,7 +463,7 @@ if(GRAVASTAR_DESKTOP)
         add_dependencies(gravastar_edge_study gravastar_trace_shader)
         # The same in the finished looks, with several rays per pixel, over frames.
         add_executable(gravastar_look_study src/experiments/look_study.cpp)
-        target_link_libraries(gravastar_look_study PRIVATE gravastar_gpu_optics gravastar_looks)
+        target_link_libraries(gravastar_look_study PRIVATE gravastar_careful_looks)
         target_compile_definitions(gravastar_look_study PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
@@ -520,7 +524,7 @@ if(GRAVASTAR_DESKTOP)
         set_tests_properties(gpu_precision PROPERTIES TIMEOUT 300 LABELS desktop)
         # FP32 with careful FP64 edges against full FP64 (docs/EDGE_STUDY.md).
         add_executable(gravastar_careful_tests tests/careful_tests.cpp)
-        target_link_libraries(gravastar_careful_tests PRIVATE gravastar_gpu_optics)
+        target_link_libraries(gravastar_careful_tests PRIVATE gravastar_careful_looks)
         target_compile_definitions(gravastar_careful_tests PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"

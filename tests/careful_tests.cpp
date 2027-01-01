@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fast maths with careful edges: the rule on hand-made grids, then a real
 // image against full FP64.
-#include "gravastar/rendering/careful.hpp"
+#include "gravastar/rendering/careful_looks.hpp"
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -94,11 +94,80 @@ void image_test() {
     }
     require(refused, "swapped tracers are refused");
 }
+// A 12 x 12 patch of plain sky whose rows turn back after row `folded_from`.
+r::LightMap sky_patch(int folded_from) {
+    r::LightMap map;
+    map.width = map.height = 12;
+    map.fov = .01;
+    for (int y = 0; y < 12; ++y)
+        for (int x = 0; x < 12; ++x) {
+            r::LightSample s;
+            s.kind = r::LightSample::Kind::sky;
+            s.sky_known = true;
+            const int row = y < folded_from ? y : 2 * folded_from - y;
+            const double a = 1e-5 * x, b = 1e-5 * row, c = std::sqrt(1 - a * a - b * b);
+            s.direction = {float(a), float(b), float(c)};
+            map.samples.push_back(s);
+        }
+    return map;
+}
+void light_rule_tests() {
+    const r::LightRule folds{1e9, .2, 256}; // no stars, no contrast
+    require(r::risky_light(sky_patch(99), r::Look::gold, folds).empty(), "flat sky is safe");
+    const auto fold = r::risky_light(sky_patch(6), r::Look::gold, folds);
+    require(fold.size() == 36 && fold.front() == 5 * 12 && fold.back() == 7 * 12 + 11,
+            "a fold marks the rows on both sides of it");
+    require(r::risky_light(sky_patch(6), r::Look::plain, folds).empty() &&
+                r::risky_light(sky_patch(6), r::Look::radio, folds).empty(),
+            "looks without stars need no extra rays");
+}
+// Edges alone leave wrong stars in the gold look; the light rule removes them.
+void light_test() {
+    std::ifstream in(GRAVASTAR_SOURCE_ROOT "/benchmarks/optics_keplerian_stars_v1.json");
+    const auto look = r::Look::gold;
+    auto s = r::look_view(o::parse_scene(gravastar::tools::Json::parse(in)), look);
+    s.width = 640;
+    s.height = 360;
+    r::GpuTracer fast(GRAVASTAR_TRACE32_SPV, {}, r::GpuTracer::Precision::fp32);
+    r::GpuTracer accurate(GRAVASTAR_TRACE64_SPV);
+    r::LightMap edges = r::make_light_map(s), full = edges, light;
+    auto keep = [&](r::LightMap &map) {
+        return [&](std::size_t i, const o::Frame &camera, const o::State &initial, const o::Trace &t) {
+            map.samples[i] = r::light_sample(s, camera, initial, t);
+        };
+    };
+    const auto some = r::trace_careful(fast, accurate, s, keep(edges));
+    (void)r::trace_careful(fast, accurate, s, keep(full), {-1, 1});
+    const auto more = r::trace_careful_light(fast, accurate, s, look, light);
+    const auto truth = r::develop(full, look);
+    auto wrong = [&](const r::LightMap &map) {
+        const auto image = r::develop(map, look);
+        int count = 0;
+        for (std::size_t i = 0; i < image.size(); ++i) {
+            int d = 0;
+            for (int c = 0; c < 24; c += 8)
+                d = std::max(d, std::abs(int(image[i] >> c & 255U) - int(truth[i] >> c & 255U)));
+            count += d > 8;
+        }
+        return count;
+    };
+    const int before = wrong(edges), after = wrong(light);
+    std::cout << "gold 640x360: pixels over 8 levels " << before << " -> " << after << ", redone "
+              << some.redone << " -> " << more.redone << " of " << more.rays << '\n';
+    require(before > 0, "the edge rule alone leaves wrong stars here");
+    require(after == 0, "no pixel of the gold look is more than 8 levels off");
+    require(more.redone > some.redone && more.redone < more.rays / 5, "only a small share is redone");
+    const std::atomic<bool> stop{true};
+    require(r::trace_careful_light(fast, accurate, s, look, light, {}, {}, &stop).cancelled,
+            "cancel is reported");
+}
 } // namespace
 int main() {
     try {
         rule_tests();
         image_test();
+        light_rule_tests();
+        light_test();
         std::cout << "PASS: fast maths with careful edges\n";
         return 0;
     } catch (const std::exception &e) {

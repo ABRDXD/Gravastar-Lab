@@ -89,7 +89,7 @@ std::size_t redo_risky(std::vector<RayMark> &marks, int width, int height, const
 
 CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene &scene,
                             const RaySink &sink, const CarefulRule &rule,
-                            const std::atomic<bool> *cancel) {
+                            const std::atomic<bool> *cancel, const MoreRays &more) {
     if (fast.precision() != GpuTracer::Precision::fp32 ||
         accurate.precision() != GpuTracer::Precision::fp64)
         throw std::invalid_argument("careful tracing needs an FP32 and an FP64 tracer, in that order");
@@ -97,6 +97,7 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
     const std::size_t w = std::size_t(scene.width), n = w * std::size_t(scene.height);
     out.rays = n;
     std::vector<RayMark> marks(n);
+    std::vector<char> redone(n, 0); // traced in FP64
     const auto camera = o::scene_observer(scene);
     const auto patch =
         scene.position[2] <= std::numbers::pi / 2 ? o::Chart::north : o::Chart::south;
@@ -129,6 +130,7 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
                     const auto &t = result.rays[i].trace;
                     const std::size_t p = index(first + i);
                     marks[p] = {t.outcome, float(t.final.affine), std::uint32_t(t.rhs_calls)};
+                    redone[p] = &tracer == &accurate;
                     sink(p, camera.frame, initial[i], t);
                 }
             });
@@ -147,6 +149,20 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
                                 return pass(accurate, scene, list.size(),
                                             [&](std::size_t i) { return std::size_t(list[i]); });
                             });
+    while (more && !out.cancelled) {
+        std::vector<std::uint32_t> list;
+        for (const auto i : more())
+            if (i >= n)
+                throw std::out_of_range("a ray outside the grid was asked for");
+            else if (!redone[i])
+                list.push_back(i);
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+        if (list.empty())
+            break;
+        out.redone += list.size();
+        pass(accurate, scene, list.size(), [&](std::size_t i) { return std::size_t(list[i]); });
+    }
     out.careful_seconds = seconds_since(begin);
     return out;
 }
