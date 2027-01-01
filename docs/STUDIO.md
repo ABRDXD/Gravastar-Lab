@@ -41,7 +41,7 @@ pixel.
 | Panel | Contents |
 | --- | --- |
 | GravastarLab studio | Device, window extent, frame rate and an ImPlot frame-time plot |
-| (all) | Panels can be moved and folded. Resizing the window puts them back; in a narrow window the right-hand ones start folded |
+| (all) | **Tab** hides and shows every panel (`--panels off` starts without them); the strip that says what is calculated stays, in two lines. Panels can be moved and folded. Resizing the window puts them back; in a narrow window the right-hand ones start folded |
 | Render | Scene preset, maths setting, resolution (96–1080 rows at the scene's aspect), Restart, progress, refinement level, GPU time, CPU time by part, CPU re-trace counts by reason, rays that ended without an answer; the orbit camera (r, theta, phi), Reset camera, bookmarks |
 | Look (in Render) | Gold disk, Glass lens, Blue-hot disk, Radio telescope or Plain ([LOOKS.md](LOOKS.md)); a strip at the bottom always names the look, the maths and what is only for looks. "Low, tilted camera" shows the look from close to the disk. "Thick gas" gives the disk real depth in gold and blue; it takes about twice as long |
 | Save a picture | Size (1080p, 1440p or 4K), rays per pixel, maths and a time estimate from the views finished so far; then progress and Cancel. Writes a PNG and a note to `~/Pictures/Gravastar` ([LOOKS.md](LOOKS.md)). The view waits meanwhile |

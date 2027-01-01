@@ -76,7 +76,7 @@ bool shows_gas(rendering::Look look) {
 }
 
 void label_strip(const o::Scene &s, rendering::Look look, const rendering::Effects &effects,
-                 bool thick_gas, bool fast_maths) {
+                 bool thick_gas, bool fast_maths, bool brief) {
     const auto *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(viewport->GetCenter().x, viewport->Size.y - 8), ImGuiCond_Always,
                             ImVec2(.5F, 1.F));
@@ -89,6 +89,12 @@ void label_strip(const o::Scene &s, rendering::Look look, const rendering::Effec
     ImGui::Text("Look: %s   |   Maths: %s   |   %s", std::string(rendering::look_name(look)).c_str(),
                 fast_maths ? "Fast (small rounding errors)" : "Accurate",
                 toy ? "Gravastar (theory, never observed)" : "Black hole (Kerr)");
+    if (brief) {
+        ImGui::TextUnformatted(thick_gas ? "Light paths and redshifts are calculated. Colours and the gas's shape are for looks."
+                                         : "Light paths and redshifts are calculated. Colours are for looks.");
+        ImGui::End();
+        return;
+    }
     ImGui::TextUnformatted("Calculated: how light bends, and how motion and gravity change its brightness.");
     if (toy)
         ImGui::TextUnformatted("Our choice: a see-through shell, the centre, the disk's size and speed.");
