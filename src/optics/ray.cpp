@@ -291,8 +291,10 @@ void validate(const Parameters &p, const State &y, const Settings &c,
 }
 } // namespace
 
-geometry::Evaluation metric(const Parameters &p, const State &y) {
-  auto r = geometry::evaluate(p, y[1], y[2]);
+namespace {
+geometry::Evaluation checked_metric(const Parameters &p, const State &y,
+                                    geometry::Detail detail) {
+  auto r = geometry::evaluate(p, y[1], y[2], geometry::Region::automatic, detail);
   if (auto *e = std::get_if<geometry::Error>(&r))
     throw std::runtime_error(e->code + ": " + e->message);
   auto g = std::get<geometry::Evaluation>(r);
@@ -300,6 +302,10 @@ geometry::Evaluation metric(const Parameters &p, const State &y) {
     throw std::runtime_error(
         "optics requires the exterior-type Lorentzian chart");
   return g;
+}
+} // namespace
+geometry::Evaluation metric(const Parameters &p, const State &y) {
+  return checked_metric(p, y, geometry::Detail::full);
 }
 Frame circular_frame(const geometry::Evaluation &g,
                      std::optional<double> omega) {
@@ -761,7 +767,8 @@ Emission disk_emission(const Parameters &p, const State &hit,
   if (!std::isfinite(nu_observer) || nu_observer <= 0 ||
       !std::isfinite(inner) || inner <= 0)
     throw std::invalid_argument("invalid emission normalization");
-  const auto g_hit = metric(p, hit);
+  // Runs once per disk pixel and needs no curvature.
+  const auto g_hit = checked_metric(p, hit, geometry::Detail::metric);
   std::optional<double> omega;
   if (motion == DiskMotion::keplerian_prograde) {
     omega = keplerian_omega(g_hit);

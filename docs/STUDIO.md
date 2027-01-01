@@ -16,7 +16,7 @@ shader, once per maths setting. The Render panel says so until the first rays ar
 The window shows the selected scene traced by the GPU tracer with CPU
 fallback (`GPU_TRACER.md`), refined coarse to fine: one ray per 16x16 block,
 then 8, 4, 2 and 1. Any change (maths, resolution, camera, emission, scene) cancels
-the current job between chunks (2048 rays in Accurate, 16384 in Fast) and starts again; the first blocky
+the current job between chunks (2048 rays in Accurate, 32768 in Fast) and starts again; the first blocky
 image takes a fraction of a second. The old picture stays up until then, and a
 job always shows its first picture before it gives way, so dragging the camera
 keeps updating the view. Colours are the chosen look; Plain is the

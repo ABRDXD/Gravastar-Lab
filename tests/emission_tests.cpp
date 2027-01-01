@@ -181,6 +181,27 @@ void redshift() {
   require("Keplerian and ZAMO prescriptions differ on the disk",
           zamo_difference > 1e-3);
 }
+// disk_emission() skips the curvature; nothing else may change with it.
+void metric_only() {
+  bool same = true;
+  for (const auto family : {g::Family::toy, g::Family::kerr})
+    for (double r : {1.2, 1.6, 1.7, 3., 11., 60.})
+      for (double theta : {.4, std::numbers::pi / 2, 2.9}) {
+        g::Parameters p;
+        p.family = family;
+        const auto full = g::evaluate(p, r, theta);
+        const auto fast = g::evaluate(p, r, theta, g::Region::automatic,
+                                      g::Detail::metric);
+        const auto *a = std::get_if<g::Evaluation>(&full),
+                   *b = std::get_if<g::Evaluation>(&fast);
+        same = same && bool(a) == bool(b);
+        if (a && b)
+          same = same && a->metric == b->metric && a->inverse == b->inverse &&
+                 a->dg == b->dg && a->ddg == b->ddg && a->drrr == b->drrr &&
+                 a->determinant == b->determinant && b->kretschmann == 0;
+      }
+  require("skipping the curvature leaves the metric bit for bit", same);
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -190,6 +211,7 @@ int main(int argc, char **argv) {
     circular_orbits();
     supported_domain();
     redshift();
+    metric_only();
     bool pass = true;
     for (const auto &entry : checks)
       pass = pass && entry["passed"].get<bool>();

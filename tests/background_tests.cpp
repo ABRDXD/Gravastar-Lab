@@ -128,6 +128,29 @@ void star_field() {
                     probe.value;
   require("catalogue reproduces the original star intensities bit for bit",
           identical);
+  // Only stars near the direction are summed. Compare with the sum over the
+  // whole catalogue, also for a sparse, a wide and a crowded field.
+  bool whole = true;
+  for (const auto &[count, width] :
+       {std::pair{1000, field.width}, {1, .2}, {7, .9}, {5000, .004}}) {
+    o::StarField f = field;
+    f.count = count;
+    f.width = width;
+    const auto c = o::make_catalogue(f);
+    const double w2 = width * width;
+    for (int i = 0; i < 3000; ++i) {
+      const auto n = direction(std::acos(1 - 2 * (i + .5) / 3000), 2.4 * i);
+      double sum = 0;
+      for (const auto &star : c.stars) {
+        const double x = 1 - (n[0] * star.rho * star.cos_phi +
+                              n[1] * star.rho * star.sin_phi + n[2] * star.z);
+        if (x <= 40 * w2)
+          sum += star.brightness * std::exp(-x / w2);
+      }
+      whole = whole && sum == o::star_intensity(c, n);
+    }
+  }
+  require("nearby stars give the whole catalogue's sum bit for bit", whole);
 }
 
 void redshift() {

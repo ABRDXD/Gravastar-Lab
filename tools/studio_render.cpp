@@ -33,6 +33,53 @@ template <class Body> void parallel_ranges(std::size_t count, const Body &body) 
         if (e)
             std::rethrow_exception(e);
 }
+// Rays per chunk, the work between two cancel checks: about 0.25 s of FP64 GPU
+// work. FP32 steps are far cheaper, so larger chunks waste less on overhead.
+std::size_t chunk_size(Maths maths) { return maths == Maths::fast ? 32768 : 2048; }
+
+// Every `step`-th pixel of a map whose finest finished samples are that far
+// apart, as a small map of its own.
+rendering::LightMap thin_out(const rendering::LightMap &map, int step) {
+    rendering::LightMap out;
+    out.width = (map.width + step - 1) / step;
+    out.height = (map.height + step - 1) / step;
+    out.fov = map.fov;
+    out.disk_inner = map.disk_inner;
+    out.disk_outer = map.disk_outer;
+    out.samples.reserve(std::size_t(out.width) * out.height);
+    for (int y = 0; y < map.height; y += step)
+        for (int x = 0; x < map.width; x += step)
+            out.samples.push_back(map.samples[std::size_t(y) * map.width + x]);
+    return out;
+}
+// Stretches an image whose pixel (x, y) belongs at (x * step, y * step).
+std::vector<std::uint32_t> enlarge(const std::vector<std::uint32_t> &in, int in_width, int in_height,
+                                   int step, int width, int height) {
+    std::vector<std::uint32_t> out(std::size_t(width) * height);
+    parallel_ranges(out.size(), [&](std::size_t first, std::size_t last) {
+        for (std::size_t i = first; i < last; ++i) {
+            const int x = int(i % std::size_t(width)), y = int(i / std::size_t(width));
+            const int x0 = x / step, y0 = y / step;
+            const int x1 = std::min(x0 + 1, in_width - 1), y1 = std::min(y0 + 1, in_height - 1);
+            const auto tx = std::uint32_t(x % step), ty = std::uint32_t(y % step);
+            const auto whole = std::uint32_t(step);
+            const std::uint32_t a = in[std::size_t(y0) * in_width + x0],
+                                b = in[std::size_t(y0) * in_width + x1],
+                                c = in[std::size_t(y1) * in_width + x0],
+                                d = in[std::size_t(y1) * in_width + x1];
+            std::uint32_t pixel = 0xff000000U;
+            for (int k = 0; k < 24; k += 8) {
+                auto part = [k](std::uint32_t v) { return v >> k & 255U; };
+                const std::uint32_t sum =
+                    (part(a) * (whole - tx) + part(b) * tx) * (whole - ty) +
+                    (part(c) * (whole - tx) + part(d) * tx) * ty;
+                pixel |= (sum + whole * whole / 2) / (whole * whole) << k;
+            }
+            out[i] = pixel;
+        }
+    });
+    return out;
+}
 } // namespace
 
 ProgressiveRender::ProgressiveRender(std::string fp64_spirv, std::string fp32_spirv)
@@ -151,10 +198,18 @@ void ProgressiveRender::run(std::stop_token stop) {
     }
 }
 
-bool ProgressiveRender::publish(std::uint64_t generation, bool stars) {
+bool ProgressiveRender::publish(std::uint64_t generation, bool stars, int step) {
     const auto look = look_.load();
     const auto begin = std::chrono::steady_clock::now();
-    auto image = rendering::develop(map_, look, {.stars = stars});
+    std::vector<std::uint32_t> image;
+    if (step > 1 && look != rendering::Look::plain) {
+        // Unfinished: colour only the samples there are, not every copy.
+        const auto small = thin_out(map_, step);
+        image = enlarge(rendering::develop(small, look, {.stars = stars}), small.width,
+                        small.height, step, map_.width, map_.height);
+    } else {
+        image = rendering::develop(map_, look, {.stars = stars});
+    }
     std::lock_guard lock(mutex_);
     if (generation != generation_)
         return false;
@@ -165,6 +220,7 @@ bool ProgressiveRender::publish(std::uint64_t generation, bool stars) {
     status_.look = look;
     status_.colour_seconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
+    status_.all_colour_seconds += status_.colour_seconds;
     ++version_;
     return true;
 }
@@ -173,9 +229,7 @@ std::vector<rendering::LightSample>
 ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
                                 const std::vector<std::array<int, 2>> &pixels,
                                 rendering::GpuTracer &tracer, std::uint64_t generation) {
-    // Work between cancel checks: about 0.25 s of FP64 GPU work. FP32 steps are
-    // far cheaper, so larger chunks spend less time on per-batch overhead.
-    const std::size_t chunk = maths == Maths::fast ? 16384 : 2048;
+    const std::size_t chunk = chunk_size(maths);
     const auto patch =
         s.position[2] <= std::numbers::pi / 2 ? o::Chart::north : o::Chart::south;
     // The camera frame is the same for every pixel; computing it once gives
@@ -185,15 +239,21 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
     for (std::size_t first = 0; first < pixels.size(); first += chunk) {
         const std::size_t count = std::min(chunk, pixels.size() - first);
         std::vector<o::State> initial(count), start(count);
-        for (std::size_t i = 0; i < count; ++i) {
-            initial[i] = o::scene_pixel(s, camera, pixels[first + i][0], pixels[first + i][1]);
-            start[i] = o::transform_state(initial[i], o::Chart::boyer_lindquist, patch);
-        }
+        auto begin = std::chrono::steady_clock::now();
+        parallel_ranges(count, [&](std::size_t begin_ray, std::size_t end_ray) {
+            for (std::size_t i = begin_ray; i < end_ray; ++i) {
+                initial[i] = o::scene_pixel(s, camera, pixels[first + i][0], pixels[first + i][1]);
+                start[i] = o::transform_state(initial[i], o::Chart::boyer_lindquist, patch);
+            }
+        });
+        double light_seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         if (cancel_)
             return {};
         const auto result = tracer.trace(s, start, patch, chunk, &cancel_);
         if (result.cancelled)
             return {};
+        begin = std::chrono::steady_clock::now();
         std::size_t tangent = 0, unresolved = 0;
         for (const auto &ray : result.rays) {
             tangent += !ray.trace.tangencies.empty();
@@ -206,9 +266,13 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
                 out[first + i] =
                     rendering::light_sample(s, camera.frame, initial[i], result.rays[i].trace);
         });
+        light_seconds +=
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count();
         std::lock_guard lock(mutex_);
         if (generation != generation_)
             return {};
+        status_.light_seconds += light_seconds;
+        status_.fallback_seconds += result.fallback_seconds;
         status_.gpu_milliseconds += result.gpu_milliseconds;
         status_.preparation_milliseconds += result.preparation_milliseconds;
         for (std::size_t r = 0; r < 7; ++r)
@@ -222,7 +286,9 @@ ProgressiveRender::trace_pixels(const o::Scene &s, Maths maths,
 void ProgressiveRender::finish(const RenderJob &job, std::uint64_t generation,
                                rendering::GpuTracer &tracer) {
     if (look_ != rendering::Look::plain && map_.edges.empty()) {
-        if (!publish(generation, false)) // show it now; edges and stars come next
+        // Show it now; edges and stars come next. In Fast they take a moment, so
+        // a quarter of the pixels will do until then.
+        if (!publish(generation, false, job.maths == Maths::fast ? 2 : 1))
             return;
         const auto edges = rendering::find_edges(map_);
         // Pixel (2x+i, 2y+j) of a scene twice the size is the quarter point
@@ -262,8 +328,7 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
     const int w = s.width, h = s.height;
     const auto begin = std::chrono::steady_clock::now();
     std::vector<char> traced(std::size_t(w) * h, 0);
-    const std::size_t chunk = job.maths == Maths::fast ? 16384 : 2048;
-    double colour_seconds = 0; // spent on unfinished images, kept under a fifth of the total
+    const std::size_t chunk = chunk_size(job.maths);
     for (int level : {16, 8, 4, 2, 1}) {
         std::vector<std::array<int, 2>> pixels;
         for (int y = 0; y < h; y += level)
@@ -300,11 +365,12 @@ void ProgressiveRender::render(const RenderJob &job, std::uint64_t generation,
             const bool last = first + chunk >= pixels.size();
             if (last && level == 1)
                 break; // finish() makes the final image
-            // The first picture is the whole coarse one: the old one stays up till then.
-            if (level == 16 ? last : colour_seconds < .2 * elapsed) {
-                if (!publish(generation, false))
+            // The first picture is the whole coarse one: the old one stays up till
+            // then. Later ones get a tenth of the time. While the last level is
+            // traced they show the one before it, at a quarter of the cost.
+            if (level == 16 ? last : status().all_colour_seconds < .1 * elapsed) {
+                if (!publish(generation, false, std::max(level, 2)))
                     return;
-                colour_seconds += status().colour_seconds;
                 std::lock_guard lock(mutex_);
                 if (pending_)
                     return; // a newer job waited only for this picture

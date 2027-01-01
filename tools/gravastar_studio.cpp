@@ -618,6 +618,8 @@ int main(int argc, char **argv) {
                         ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
                                     st.rays_done, st.seconds);
                     ImGui::Text("GPU time %.2f s", st.gpu_milliseconds / 1000);
+                    ImGui::Text("CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
+                                st.light_seconds, st.all_colour_seconds, st.fallback_seconds);
                     // Only a kernel's first use costs real time; later images reuse it.
                     if (st.preparation_milliseconds > 10)
                         ImGui::Text("One-time setup: %.2f s (included above)",
@@ -699,7 +701,10 @@ int main(int argc, char **argv) {
                       << " gpu_s=" << st.gpu_milliseconds / 1000 << " maths="
                       << (maths == gravastar::studio::Maths::fast ? "fast" : "accurate")
                       << " look=" << gravastar::rendering::look_key(st.look)
-                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved << " colour_s=" << st.colour_seconds
+                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved
+                      << " light_s=" << st.light_seconds
+                      << " colour_s=" << st.all_colour_seconds
+                      << " retrace_s=" << st.fallback_seconds
                       << " seconds=" << st.seconds << " shown=" << view_width << 'x'
                       << view_height << " error=" << (st.error.empty() ? "none" : st.error)
                       << '\n';

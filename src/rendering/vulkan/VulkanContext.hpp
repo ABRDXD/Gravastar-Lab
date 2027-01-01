@@ -2,6 +2,7 @@
 #pragma once
 #include "gravastar/rendering/vulkan/ComputeContext.hpp"
 #include "gravastar/rendering/vulkan/SurfaceSource.hpp"
+#include "memory_choice.hpp"
 
 #define VK_NO_PROTOTYPES
 #include <vulkan/vulkan_core.h>
@@ -436,7 +437,8 @@ struct VulkanContext {
         bool coherent{};
         explicit Buffer(VulkanContext &o) : owner(o) {}
         void create(std::size_t size,
-                    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) {
+                    VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                    bool read_back = false) {
             auto info = structure<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
             info.size = size;
             info.usage = usage;
@@ -444,16 +446,9 @@ struct VulkanContext {
             check(owner.CreateBuffer(owner.device, &info, nullptr, &buffer), "vkCreateBuffer");
             VkMemoryRequirements requirements{};
             owner.GetBufferMemoryRequirements(owner.device, buffer, &requirements);
-            std::uint32_t chosen = UINT32_MAX;
-            for (std::uint32_t i = 0; i < owner.memory_properties.memoryTypeCount; ++i) {
-                auto flags = owner.memory_properties.memoryTypes[i].propertyFlags;
-                if ((requirements.memoryTypeBits & (1U << i)) &&
-                    (flags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
-                    chosen = i;
-                    if (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-                        break;
-                }
-            }
+            const auto chosen = mapped_memory_type(
+                {owner.memory_properties.memoryTypes, owner.memory_properties.memoryTypeCount},
+                requirements.memoryTypeBits, read_back);
             if (chosen == UINT32_MAX)
                 throw std::runtime_error("No host-visible storage-buffer memory. A staging-buffer "
                                          "path is not implemented yet.");
@@ -598,7 +593,7 @@ struct VulkanContext {
             throw std::invalid_argument("Compute dispatch exceeds selected device limits");
         Buffer in(*this), out(*this);
         in.create(input.size());
-        out.create(output_bytes);
+        out.create(output_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true);
         std::memcpy(in.mapped, input.data(), input.size());
         std::memset(out.mapped, 0xcd, output_bytes); // Missing writes cannot silently look valid.
         in.synchronize(false);

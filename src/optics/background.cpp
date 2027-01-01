@@ -45,9 +45,20 @@ double star_intensity(const StarCatalogue &catalogue,
     throw std::invalid_argument("star field direction must be a unit vector");
   const double w = catalogue.field.width, w2 = w * w, cutoff = 40 * w2;
   double sum = 0;
+  // Unit vectors with 1 - dot <= cutoff lie within sqrt(2 cutoff) of each
+  // other, so their z differ by no more. make_catalogue() stores the stars by
+  // falling z: only a run of them can contribute. The margin covers rounding.
+  const double reach = std::sqrt(2 * cutoff) + 1e-6;
+  const auto from = std::partition_point(
+      catalogue.stars.begin(), catalogue.stars.end(),
+      [&](const auto &s) { return s.z > n[2] + reach; });
+  const auto to = std::partition_point(
+      from, catalogue.stars.end(),
+      [&](const auto &s) { return s.z >= n[2] - reach; });
   // Same expression order as the original per-call construction, so values
   // are bit-identical to it.
-  for (const auto &s : catalogue.stars) {
+  for (auto star = from; star != to; ++star) {
+    const auto &s = *star;
     const double dot = n[0] * s.rho * s.cos_phi + n[1] * s.rho * s.sin_phi +
                        n[2] * s.z;
     const double x = 1 - dot;

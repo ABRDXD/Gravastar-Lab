@@ -60,8 +60,31 @@ timings.** Fast maths, 1280x720:
 | blue | 12.3 s | 0.42 s | 48,456 |
 | radio | 11.1 s | 0.05 s | 35,280 |
 
-Unfinished images are coloured without stars, and that work is held to about a
-fifth of the elapsed time.
+Unfinished images are coloured without stars, only where rays have been
+traced, and stretched to full size. That work is held to about a tenth of the
+elapsed time.
+
+Time outside the GPU, gold at 1920x1080 with Fast maths on the same machine,
+before and after the changes below (one run each; the GPU part is software here
+and varies between runs):
+
+| | Before | After |
+| --- | ---: | ---: |
+| Whole image | 20.9 s | 15.2 s |
+| GPU part | 9.4 s | 9.0 s |
+| Everything else | 11.5 s | 6.2 s |
+
+- `disk_emission` no longer computes the curvature, which it never used, and
+  `star_intensity` sums only the stars near the ray's direction: 4.3 to 1.8
+  microseconds per ray on one thread. Both give the same numbers bit for bit
+  (`emission` and `background` tests).
+- Unfinished images cost a quarter or less of what they did.
+- GPU results are read from cached memory where the driver offers it. This
+  machine has only one kind of memory, so the gain on an NVIDIA card is
+  expected but not measured.
+
+The Render panel and the line printed on exit list this time: light (aiming
+rays, redshift, brightness), colours, and CPU re-traces.
 
 Fast against Accurate, gold at 682x384: 1.0% of pixels differ, 22 of 261,888 by
 more than 8 levels, largest 34.

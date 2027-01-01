@@ -46,6 +46,10 @@ struct RenderStatus {
     bool finished{}, running{};
     std::size_t edge_rays{};           // extra rays that smooth edges (not in plain)
     double colour_seconds{};           // last conversion of light data to colours
+    // Where the time outside the GPU goes, all included in seconds:
+    double light_seconds{};            // aiming rays, redshift and brightness of each
+    double fallback_seconds{};         // CPU re-traces
+    double all_colour_seconds{};       // every conversion to colours so far
     rendering::Look look{rendering::Look::plain}; // of the latest image
     std::string error;
 };
@@ -69,7 +73,9 @@ class ProgressiveRender final {
     void run(std::stop_token stop);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
     // Develops the light map and publishes it; false when the job is outdated.
-    bool publish(std::uint64_t generation, bool stars);
+    // `step` is the distance between finished samples: above 1, only those are
+    // coloured and the image is stretched to full size.
+    bool publish(std::uint64_t generation, bool stars, int step = 1);
     // Traces rays given by pixel of `s`; empty when cancelled.
     std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, Maths maths,
                                                      const std::vector<std::array<int, 2>> &pixels,
