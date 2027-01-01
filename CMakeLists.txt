@@ -486,7 +486,7 @@ if(GRAVASTAR_DESKTOP)
         # recorded in two parts, encoded, then frames are re-rendered from
         # scratch and must match the resumed job byte for byte.
         add_executable(gravastar_record tools/gravastar_record.cpp)
-        target_link_libraries(gravastar_record PRIVATE gravastar_gpu_optics gravastar_recording)
+        target_link_libraries(gravastar_record PRIVATE gravastar_stills gravastar_gpu_optics gravastar_recording)
         target_compile_definitions(gravastar_record PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
@@ -509,6 +509,24 @@ if(GRAVASTAR_DESKTOP)
             LABELS recording)
         set_tests_properties(recording_gpu_verify PROPERTIES
             FIXTURES_REQUIRED "record_clean;record_part1;record_part2" LABELS recording)
+        # The same round trip in the gold look with thick, turning gas.
+        set(GRAVASTAR_LOOK_SMOKE "${CMAKE_CURRENT_BINARY_DIR}/recording-look-smoke")
+        add_test(NAME recording_look_clean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${GRAVASTAR_LOOK_SMOKE}")
+        add_test(NAME recording_look_part1 COMMAND gravastar_record
+            --spec benchmarks/recording_look_smoke_v1.json --job "${GRAVASTAR_LOOK_SMOKE}" --max-frames 2)
+        add_test(NAME recording_look_part2 COMMAND gravastar_record
+            --spec benchmarks/recording_look_smoke_v1.json --job "${GRAVASTAR_LOOK_SMOKE}" --encode)
+        add_test(NAME recording_look_verify COMMAND gravastar_record
+            --spec benchmarks/recording_look_smoke_v1.json --job "${GRAVASTAR_LOOK_SMOKE}"
+            --verify 0,1,3 --check)
+        set_tests_properties(recording_look_clean PROPERTIES FIXTURES_SETUP look_clean LABELS recording)
+        set_tests_properties(recording_look_part1 PROPERTIES FIXTURES_REQUIRED look_clean
+            FIXTURES_SETUP look_part1 LABELS recording)
+        set_tests_properties(recording_look_part2 PROPERTIES FIXTURES_REQUIRED "look_clean;look_part1"
+            FIXTURES_SETUP look_part2 PASS_REGULAR_EXPRESSION "video .*: 96x54, 30/1 fps, 4 frames"
+            LABELS recording)
+        set_tests_properties(recording_look_verify PROPERTIES
+            FIXTURES_REQUIRED "look_clean;look_part1;look_part2" LABELS recording)
         add_test(NAME gpu_trace_vs_cpu COMMAND gravastar_gpu_trace --compare-cpu --check
             --summary --config benchmarks/optics_keplerian_stars_v1.json --resolution-scale 2
             --output results/local/gpu_trace_ctest.json)

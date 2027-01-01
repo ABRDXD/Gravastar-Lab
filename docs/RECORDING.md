@@ -47,9 +47,9 @@ Overrides become part of the job identity: `--precision fp32|fp64`,
 - **Renderer:** `fp32` or `fp64` kernel. `tolerance` sets the absolute and
   relative tolerance, sets the event tolerance 10× looser, and raises the
   null-drift limit to at least 1000× the tolerance (`optics::with_tolerance`).
-  `null` keeps the scene's own settings. `samples_per_pixel` must be 1: one
+  `null` keeps the scene's own settings. `samples_per_pixel` is 1: one
   deterministic ray through each pixel centre, so no seeds or accumulation are
-  involved.
+  involved. With a look it may also be 4, 9, 16 ... 64, in a fixed grid.
 - **Camera track:** keys sit at integer frames and must cover frame 0 to the
   last frame. Between keys, r, θ and φ are interpolated linearly, and each key
   is hit exactly. φ is not wrapped, so the keys set the direction of travel.
@@ -59,6 +59,23 @@ Overrides become part of the job identity: `--precision fp32|fp64`,
   observer frame, at the interpolated position. Camera motion between frames
   adds no aberration and no Doppler shift. Geometry and emission do not change
   with time.
+
+- **Look (optional):** films the scene in one of the [looks](LOOKS.md) instead
+  of the plain diagnostic colours, for example
+  `"look": {"name": "gold", "effects": "cinematic", "view": "low", "gas": "thick", "gas_speed": 6}`.
+  Each frame is made exactly like a saved picture. The look sets the lens, the
+  disk and the outer radius; the camera track still sets where the camera is.
+  - `effects`: `off`, `natural` (default) or `cinematic`. Film grain is always
+    off: its pattern never changes, so in a video it looks like a dirty screen.
+  - `view`: `standard` (default) or `low`, the tilted camera near a wider disk.
+  - `gas`: `thin` (default, a flat disk that does not turn) or `thick`.
+  - `gas_speed`: how much time, in units of M, passes for the thick gas in one
+    second of video. The gas then turns at the real orbital speed for each
+    radius. Its clumps are made up. Light is still traced as if the gas stood
+    still while the light crosses it.
+  - `radiance` must be false, and `--measure` needs a spec without a look.
+  - `benchmarks/recording_gold_gas_v1.json` is a 12-second gold film. Try it
+    small first: `--width 480 --height 270`.
 
 The acceptance spec makes one seamless orbit. φ goes from 0 to 2π·599/600 at
 a steady π/300 per frame. The camera dips from θ = 60° to 80° and moves in
@@ -170,6 +187,7 @@ Only then is it renamed to `video.mp4`. Width and height must be even
 | `recording_lifecycle` | 64×64, 30 frames: cancel, resume, lock, settings refusal, encode, probe |
 | `recording_fault_injection` | 600 frames: crash, stale lock, crash window, corrupt, truncated, missing, extra, temporary, orphan radiance, cancel; byte-identical to an uninterrupted job; encoder failures keep frames |
 | `recording_gpu_part1/part2/verify` | the real renderer: two-part smoke job, encode and probe, re-rendered frames identical |
+| `recording_look_part1/part2/verify` | the same round trip in the gold look with thick, turning gas |
 
 ## Acceptance run (FP32, 2026-11-25)
 

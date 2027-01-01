@@ -190,5 +190,5 @@ change that must not trace again.
 
 ## Not covered
 
-`gravastar_record` still writes the plain colours, so videos have no looks yet.
-Colour is not spectral: it is a tint driven by redshift and radius.
+The flat disk does not turn in a video; only thick gas does
+([recording](RECORDING.md), "Look"). Colour is not spectral: it is a tint driven by redshift and radius.
