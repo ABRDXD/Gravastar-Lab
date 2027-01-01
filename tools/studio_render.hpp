@@ -48,7 +48,8 @@ class ProgressiveRender final {
     ~ProgressiveRender();
     ProgressiveRender(const ProgressiveRender &) = delete;
     ProgressiveRender &operator=(const ProgressiveRender &) = delete;
-    void start(RenderJob job); // cancels any current job
+    // Replaces any current job, which still shows its first coarse picture.
+    void start(RenderJob job);
     // Copies the latest image if it changed since the last call.
     bool fetch(std::vector<std::uint32_t> &pixels, int &width, int &height);
     [[nodiscard]] RenderStatus status() const;
@@ -56,6 +57,7 @@ class ProgressiveRender final {
   private:
     void run(std::stop_token stop);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
+    void clear_picture(const optics::Scene &s); // caller holds mutex_
 
     std::string fp64_spirv_, fp32_spirv_;
     mutable std::mutex mutex_;
@@ -63,6 +65,7 @@ class ProgressiveRender final {
     std::optional<RenderJob> pending_;
     std::atomic<bool> cancel_{false};
     std::uint64_t generation_{};
+    bool shown_{true}; // the current job has put up a picture, or there is none
     std::vector<std::uint32_t> pixels_;
     int width_{}, height_{};
     std::uint64_t version_{}, fetched_{};
