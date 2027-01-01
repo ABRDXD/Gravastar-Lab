@@ -77,12 +77,23 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     endif()
 endif()
 
+# Display looks: light data of traced rays to colours (docs/LOOKS.md). CPU only.
+add_library(gravastar_looks src/rendering/looks.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(gravastar_looks PUBLIC gravastar_optics nlohmann_json::nlohmann_json
+    PRIVATE Threads::Threads)
+
 add_executable(gravastar_tools tools/project.cpp)
 target_link_libraries(gravastar_tools PRIVATE gravastar_geometry nlohmann_json::nlohmann_json)
 target_compile_definitions(gravastar_tools PRIVATE GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(gravastar_looks_tests tests/looks_tests.cpp)
+    target_link_libraries(gravastar_looks_tests PRIVATE gravastar_looks)
+    target_compile_definitions(gravastar_looks_tests PRIVATE GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME looks COMMAND gravastar_looks_tests)
+    set_tests_properties(looks PROPERTIES TIMEOUT 300 LABELS optics)
     add_executable(gravastar_event_optics_tests tests/event_optics_tests.cpp)
     target_link_libraries(gravastar_event_optics_tests PRIVATE gravastar_optics nlohmann_json::nlohmann_json)
     target_compile_definitions(gravastar_event_optics_tests PRIVATE GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -379,7 +390,7 @@ if(GRAVASTAR_DESKTOP)
 
     add_executable(gravastar_studio tools/gravastar_studio.cpp tools/studio_render.cpp
         tools/studio_panels.cpp)
-    target_link_libraries(gravastar_studio PRIVATE gravastar_gpu_optics gravastar_platform
+    target_link_libraries(gravastar_studio PRIVATE gravastar_gpu_optics gravastar_looks gravastar_platform
         gravastar_imgui)
     target_compile_definitions(gravastar_studio PRIVATE
         GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
@@ -502,7 +513,7 @@ if(GRAVASTAR_DESKTOP)
         # The studio's render worker without a window: pictures during a drag.
         add_executable(gravastar_studio_render_tests tests/studio_render_tests.cpp
             tools/studio_render.cpp)
-        target_link_libraries(gravastar_studio_render_tests PRIVATE gravastar_gpu_optics)
+        target_link_libraries(gravastar_studio_render_tests PRIVATE gravastar_gpu_optics gravastar_looks)
         target_compile_definitions(gravastar_studio_render_tests PRIVATE
             GRAVASTAR_SOURCE_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
             GRAVASTAR_TRACE64_SPV="${GRAVASTAR_TRACE64_SPV}"
@@ -516,17 +527,19 @@ if(GRAVASTAR_DESKTOP)
         # camera change, finished-image screenshot (Phase E step 5).
         add_test(NAME vulkan_studio_render_smoke COMMAND gravastar_studio --render-smoke)
         add_test(NAME vulkan_studio_render_smoke_fast COMMAND gravastar_studio --render-smoke --maths fast)
+        add_test(NAME vulkan_studio_render_smoke_look COMMAND gravastar_studio --render-smoke
+            --maths fast --look gold)
         set_tests_properties(vulkan_studio_render_smoke vulkan_studio_render_smoke_fast
-            PROPERTIES TIMEOUT 300)
+            vulkan_studio_render_smoke_look PROPERTIES TIMEOUT 300)
         set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
-            vulkan_studio_render_smoke_fast
+            vulkan_studio_render_smoke_fast vulkan_studio_render_smoke_look
             vulkan_metric_fp32 vulkan_ray_fp32 PROPERTIES LABELS desktop)
         if(GRAVASTAR_SANITIZERS)
             # Measured 2026-11-23: every LeakSanitizer report in these tests is
             # allocated inside the run-time-loaded GPU driver or libdbus, not in
             # project code. Address and undefined-behavior checks stay on.
             set_tests_properties(vulkan_device_audit vulkan_studio_smoke vulkan_studio_render_smoke
-                vulkan_studio_render_smoke_fast vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
+                vulkan_studio_render_smoke_fast vulkan_studio_render_smoke_look vulkan_metric_fp32 vulkan_ray_fp32 gpu_precision gpu_trace_vs_cpu gpu_trace_vs_cpu_kerr
                 gpu_trace_loose_events_kerr gpu_trace_loose_events_toy studio_render_drag
                 # Same driver/libdbus allocations (checked 2026-11-25 on part1).
                 recording_gpu_part1 recording_gpu_part2 recording_gpu_verify

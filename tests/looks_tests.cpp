@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Looks may change colours only. Checks: plain equals the diagnostic mapping,
+// star placement and magnification on known maps, thread independence, every
+// look's starting view traces fully, and looks do not touch the light data.
+#include "gravastar/rendering/looks.hpp"
+#include "gravastar/tools/artifacts.hpp"
+#include "gravastar/tools/testing.hpp"
+#include "gravastar/optics/chart.hpp"
+#include <cmath>
+#include <numbers>
+#include <set>
+
+namespace o = gravastar::optics;
+namespace r = gravastar::rendering;
+namespace u = gravastar::tools;
+using Kind = r::LightSample::Kind;
+
+namespace {
+o::Scene scene(const char *name) {
+    const auto path = std::filesystem::path(GRAVASTAR_SOURCE_ROOT) / "benchmarks" / name;
+    return o::parse_scene(u::Json::parse(u::read_file(path)));
+}
+struct Traced {
+    r::LightMap map;
+    std::vector<std::uint32_t> diagnostic;
+    std::size_t unresolved{};
+};
+Traced trace(const o::Scene &s) {
+    Traced out;
+    out.map = r::make_light_map(s);
+    const auto camera = o::scene_observer(s);
+    for (int y = 0; y < s.height; ++y)
+        for (int x = 0; x < s.width; ++x) {
+            const auto initial = o::scene_pixel(s, camera, x, y);
+            auto settings = s.settings;
+            settings.save_trajectory = false;
+            const auto t = o::trace_angular(
+                s.geometry,
+                o::transform_state(initial, o::Chart::boyer_lindquist, o::Chart::north),
+                o::Chart::north, settings);
+            out.map.samples[std::size_t(y) * s.width + x] =
+                r::light_sample(s, camera.frame, initial, t);
+            const auto c = o::sample_color(t.outcome, o::ray_sample(s, camera.frame, initial, t));
+            out.diagnostic.push_back(0xff000000U | std::uint32_t(c[2]) << 16 |
+                                     std::uint32_t(c[1]) << 8 | c[0]);
+            out.unresolved += t.outcome != o::Outcome::escaped &&
+                              t.outcome != o::Outcome::emitted &&
+                              t.outcome != o::Outcome::capture_surface;
+        }
+    return out;
+}
+// A map without a gravastar: pixel -> direction of a pinhole camera with
+// `zoom` times the scale the map claims to have.
+r::LightMap flat_map(double zoom) {
+    r::LightMap map;
+    map.width = map.height = 101;
+    map.fov = .2;
+    const double pixel = 2 * std::tan(map.fov / 2) / map.height / zoom;
+    for (int y = 0; y < map.height; ++y)
+        for (int x = 0; x < map.width; ++x) {
+            const double a = (x - 50) * pixel, b = (y - 50) * pixel, n = std::sqrt(1 + a * a + b * b);
+            r::LightSample s;
+            s.kind = Kind::sky;
+            s.sky_known = true;
+            s.direction = {float(1 / n), float(a / n), float(b / n)};
+            map.samples.push_back(s);
+        }
+    return map;
+}
+} // namespace
+
+int main() {
+    // 1. Stars: position, brightness, g^4 and magnification = image / sky area.
+    for (double zoom : {1.0, 2.0, 3.0}) {
+        auto map = flat_map(zoom);
+        const double pixel = 2 * std::tan(.1) / 101 / zoom, a = 3.3 * pixel, b = -7.6 * pixel,
+                     n = std::sqrt(1 + a * a + b * b);
+        const std::array<r::Star, 2> stars{{{{1 / n, a / n, b / n}, 5, 6000}, {{-1, 0, 0}, 5, 6000}}};
+        auto seen = r::place_stars(map, stars, 1);
+        GRAVASTAR_REQUIRE(seen.size() == 1, "one image of the star in view, none behind the camera");
+        GRAVASTAR_REQUIRE(std::abs(seen[0].x - 53.3) < .01 && std::abs(seen[0].y - 42.4) < .01,
+                          "star lands where the map sends it");
+        GRAVASTAR_REQUIRE(std::abs(seen[0].flux / (5 * zoom * zoom) - 1) < .01,
+                          "magnification is the area ratio");
+        for (auto &s : map.samples)
+            s.redshift = .5F;
+        seen = r::place_stars(map, stars, 1);
+        GRAVASTAR_REQUIRE(std::abs(seen[0].flux / (5 * zoom * zoom / 16) - 1) < .01, "g^4 dimming");
+        GRAVASTAR_REQUIRE(std::abs(seen[0].temperature - 3000) < 1, "redshifted temperature");
+        GRAVASTAR_REQUIRE(r::place_stars(map, stars, 1, 1e-3)[0].flux < .001, "magnification cap");
+    }
+
+    // 2. Looks on real traces, gravastar and black hole.
+    std::set<std::vector<std::uint32_t>> images;
+    for (const char *name :
+         {"optics_keplerian_stars_v1.json", "optics_keplerian_kerr_stars_v1.json"}) {
+        const auto base = scene(name);
+        for (const auto look : r::all_looks) {
+            auto s = r::look_view(base, look);
+            GRAVASTAR_REQUIRE(s.geometry.spin == base.geometry.spin &&
+                                  s.geometry.family == base.geometry.family &&
+                                  s.disk_motion == base.disk_motion,
+                              "a look must not change the object or the disk's motion");
+            GRAVASTAR_REQUIRE(r::parse_look(r::look_key(look)) == look, "look key round trip");
+            const int scale = look == r::Look::plain ? 2 : 3;
+            s.width *= scale;
+            s.height *= scale;
+            const auto traced = trace(s);
+            GRAVASTAR_REQUIRE(traced.unresolved == 0, "every ray of a look's view must resolve");
+            std::size_t disk = 0;
+            for (const auto &q : traced.map.samples)
+                disk += q.kind == Kind::disk;
+            GRAVASTAR_REQUIRE((disk == 0) == (look == r::Look::glass), "only glass has no disk");
+            const auto image = r::develop(traced.map, look, {.threads = 1});
+            GRAVASTAR_REQUIRE(image == r::develop(traced.map, look, {.threads = 5}),
+                              "thread count must not change the image");
+            GRAVASTAR_REQUIRE(r::develop(traced.map, r::Look::plain) == traced.diagnostic,
+                              "plain must equal the diagnostic mapping");
+            GRAVASTAR_REQUIRE(images.insert(image).second, "every look and object differs");
+            std::cout << name << ' ' << r::look_name(look) << ": rays=" << traced.map.samples.size()
+                      << " disk=" << disk << " edges=" << r::find_edges(traced.map).size() << '\n';
+        }
+    }
+
+    // 3. Edge samples replace their pixel: all-dark samples make it darker.
+    auto s = r::look_view(scene("optics_keplerian_stars_v1.json"), r::Look::radio);
+    auto map = trace(s).map;
+    map.edges = r::find_edges(map);
+    GRAVASTAR_REQUIRE(!map.edges.empty(), "the disk has edges");
+    const auto before = r::develop(map, r::Look::gold);
+    map.edge_samples.assign(4 * map.edges.size(), r::LightSample{});
+    GRAVASTAR_REQUIRE(r::develop(map, r::Look::gold) != before, "edge samples are used");
+    std::cout << "PASS: looks\n";
+}

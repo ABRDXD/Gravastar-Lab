@@ -5,8 +5,11 @@
 // ray per 16x16 block, then 8, 4, 2 and 1, each sample filling its block
 // until finer samples replace it. A new job cancels the current one between
 // chunks and restarts from the coarsest level.
+// The light data of every ray is kept, so another look (docs/LOOKS.md) recolours
+// the finished image without tracing it again.
 #include "gravastar/optics/scene.hpp"
 #include "gravastar/rendering/GpuTracer.hpp"
+#include "gravastar/rendering/looks.hpp"
 #include <array>
 #include <atomic>
 #include <condition_variable>
@@ -29,6 +32,7 @@ struct RenderJob {
     optics::Scene scene;   // width/height are the render resolution
     Maths maths{Maths::accurate}; // applied to the scene by the worker
     std::string name;
+    rendering::Look look{rendering::Look::plain};
 };
 struct RenderStatus {
     std::uint64_t generation{};
@@ -38,7 +42,11 @@ struct RenderStatus {
     double preparation_milliseconds{}; // building GPU kernels, included in seconds
     std::array<std::size_t, 7> fallback{}; // GpuTracer::reasons
     std::size_t near_tangent{};        // CPU re-traces that recorded a tangency
+    std::size_t unresolved{};          // rays without an answer, drawn black
     bool finished{}, running{};
+    std::size_t edge_rays{};           // extra rays that smooth edges (not in plain)
+    double colour_seconds{};           // last conversion of light data to colours
+    rendering::Look look{rendering::Look::plain}; // of the latest image
     std::string error;
 };
 
@@ -50,6 +58,9 @@ class ProgressiveRender final {
     ProgressiveRender &operator=(const ProgressiveRender &) = delete;
     // Replaces any current job, which still shows its first coarse picture.
     void start(RenderJob job);
+    // Shows the current image in another look. No ray is traced again, except
+    // the edge rays when the image was made in the plain look, which has none.
+    void set_look(rendering::Look look);
     // Copies the latest image if it changed since the last call.
     bool fetch(std::vector<std::uint32_t> &pixels, int &width, int &height);
     [[nodiscard]] RenderStatus status() const;
@@ -57,6 +68,15 @@ class ProgressiveRender final {
   private:
     void run(std::stop_token stop);
     void render(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
+    // Develops the light map and publishes it; false when the job is outdated.
+    bool publish(std::uint64_t generation, bool stars);
+    // Traces rays given by pixel of `s`; empty when cancelled.
+    std::vector<rendering::LightSample> trace_pixels(const optics::Scene &s, Maths maths,
+                                                     const std::vector<std::array<int, 2>> &pixels,
+                                                     rendering::GpuTracer &tracer,
+                                                     std::uint64_t generation);
+    // Edge rays (if the look wants them) and the final image of a finished job.
+    void finish(const RenderJob &job, std::uint64_t generation, rendering::GpuTracer &tracer);
     void clear_picture(const optics::Scene &s); // caller holds mutex_
 
     std::string fp64_spirv_, fp32_spirv_;
@@ -64,6 +84,9 @@ class ProgressiveRender final {
     std::condition_variable_any wake_;
     std::optional<RenderJob> pending_;
     std::atomic<bool> cancel_{false};
+    std::atomic<rendering::Look> look_{rendering::Look::plain};
+    bool recolour_{};              // guarded by mutex_
+    rendering::LightMap map_;      // worker thread only
     std::uint64_t generation_{};
     bool shown_{true}; // the current job has put up a picture, or there is none
     std::vector<std::uint32_t> pixels_;

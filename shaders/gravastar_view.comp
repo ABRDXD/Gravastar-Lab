@@ -1,13 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #version 460
 // Studio view: shows a traced image (RGBA8 packed in a buffer) scaled to fit
-// the window, aspect preserved, nearest-pixel. Display only: the colours are
-// the diagnostic mapping of linear data, not the data itself.
+// the window, aspect preserved. phase 0: nearest pixel (the plain look, one
+// block per ray). phase 1: smooth between pixels. Display only: the colours are
+// a look (docs/LOOKS.md), not the data itself.
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 layout(set = 0, binding = 0, rgba8) uniform writeonly image2D target_image;
 layout(std430, set = 0, binding = 1) readonly buffer Source { uint pixels[]; } source;
 // packed = source width << 16 | source height (0 when there is no image yet)
 layout(push_constant) uniform Parameters { uint width; uint height; uint phase; uint packed; } p;
+
+vec3 texel(ivec2 at, uint sw, uint sh) {
+    at = clamp(at, ivec2(0), ivec2(sw, sh) - 1);
+    uint v = source.pixels[uint(at.y) * sw + uint(at.x)];
+    return vec3(float(v & 255u), float((v >> 8u) & 255u), float((v >> 16u) & 255u)) / 255.0;
+}
 
 void main() {
     uvec2 xy = gl_GlobalInvocationID.xy;
@@ -20,9 +27,15 @@ void main() {
         vec2 offset = 0.5 * (vec2(p.width, p.height) - scale * vec2(sw, sh));
         vec2 uv = (vec2(xy) + 0.5 - offset) / scale;
         if (uv.x >= 0.0 && uv.y >= 0.0 && uv.x < float(sw) && uv.y < float(sh)) {
-            uint v = source.pixels[uint(uv.y) * sw + uint(uv.x)];
-            colour = vec4(float(v & 255u), float((v >> 8u) & 255u), float((v >> 16u) & 255u),
-                          255.0) / 255.0;
+            if (p.phase == 0u) {
+                colour.rgb = texel(ivec2(uv), sw, sh);
+            } else {
+                vec2 q = uv - 0.5, f = fract(q);
+                ivec2 at = ivec2(floor(q));
+                colour.rgb = mix(mix(texel(at, sw, sh), texel(at + ivec2(1, 0), sw, sh), f.x),
+                                 mix(texel(at + ivec2(0, 1), sw, sh),
+                                     texel(at + ivec2(1, 1), sw, sh), f.x), f.y);
+            }
         }
     }
     imageStore(target_image, ivec2(xy), colour);
