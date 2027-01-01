@@ -19,8 +19,9 @@ then 8, 4, 2 and 1. Any change (maths, resolution, camera, emission, scene) canc
 the current job between chunks (2048 rays in Accurate, 16384 in Fast) and starts again; the first blocky
 image takes a fraction of a second. The old picture stays up until then, and a
 job always shows its first picture before it gives way, so dragging the camera
-keeps updating the view. Colours are the diagnostic mapping of the
-linear data (`I/(1+I)`, gamma 1/2.2), not linear radiance. A 256x192 image
+keeps updating the view. Colours are the chosen look; Plain is the
+diagnostic mapping of the linear data (`I/(1+I)`, gamma 1/2.2). None is linear
+radiance. A 256x192 image in Plain
 takes 7.9 s of GPU time on the RTX 3050 in Accurate and 0.1 s in Fast
 (timings in `GPU_TRACER.md`). A kernel's first use adds one-time setup, which
 the Render panel shows on its own line.
@@ -40,7 +41,8 @@ pixel.
 | Panel | Contents |
 | --- | --- |
 | GravastarLab studio | Device, window extent, frame rate and an ImPlot frame-time plot |
-| Render | Scene preset, maths setting, resolution (96–384 rows at the scene's aspect), Restart, progress, refinement level, GPU time, CPU re-trace counts by reason; the orbit camera (r, theta, phi), Reset camera, bookmarks |
+| Render | Scene preset, maths setting, resolution (96–1080 rows at the scene's aspect), Restart, progress, refinement level, GPU time, CPU re-trace counts by reason; the orbit camera (r, theta, phi), Reset camera, bookmarks |
+| Look (in Render) | Gold disk, Glass lens, Blue-hot disk, Radio telescope or Plain ([LOOKS.md](LOOKS.md)); a strip at the bottom always names the look, the maths and what is only for looks |
 | Science status | Family and parameters, core continuation, capture proxy, tolerances; and what the image is not: stability not assessed, prescribed disk motion, artistic star field, diagnostic colours |
 | Emission | Disk on/off, ZAMO or Keplerian prograde (refused outside the stable timelike orbits), star background channel on/off |
 | Pixel inspection | Right-click a pixel: the CPU tracer re-traces it with its trajectory; outcome, disk intensity and redshift or background, steps, null and invariant drifts, every event and near tangency, r along the ray, and the path in the x-z plane |
@@ -54,7 +56,8 @@ margin), so the view never flips over the axis; distance stays between 2.5 and
 
 Command-line options for scripted use: `--camera r,theta,phi`,
 `--maths fast|accurate`,
-`--inspect x,y` (prints the inspection), `--screenshot image.ppm` (the last
+`--look gold|glass|blue|radio|plain`, `--rows N`, `--until-finished` (closes when
+the image is complete and prints timings), `--inspect x,y` (prints the inspection), `--screenshot image.ppm` (the last
 presented frame with panels), `--frames N`, `--width`, `--height`.
 
 ## How it is built
@@ -80,6 +83,7 @@ presented frame with panels), `--frames N`, `--width`, `--height`.
 | `studio_render_drag` | No window: restarts the render every 2 ms, as a camera drag does, in both maths settings; pictures must keep coming and never be blank; the last one must finish |
 | `vulkan_studio_render_smoke` | Real render: first image; a long 384-row job cancelled by a quality change (measured 52 ms to the next job, ceiling 3 s); resize; minimize/restore; a camera change; finished image; screenshot with at least 50 colours (measured 638). Runs in Accurate |
 | `vulkan_studio_render_smoke_fast` | The same script in Fast |
+| `vulkan_studio_render_smoke_look` | The same script in Fast with the gold look, then a look change that must not trace rays again |
 
 **Limits found by the tests.** This Wayland session ignores the program's own
 minimize request, so neither smoke test can check that no frames are drawn

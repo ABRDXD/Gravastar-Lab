@@ -65,13 +65,15 @@ std::vector<std::uint32_t> read_shader(const std::filesystem::path &path) {
 int main(int argc, char **argv) {
     try {
         gravastar::rendering::vulkan::ComputeOptions options;
-        bool smoke{}, render_smoke{};
+        bool smoke{}, render_smoke{}, until_finished{};
+        int start_rows = 192;
         int width = 1001, height = 613, frames = 0;
         std::filesystem::path capture, shader_path, screenshot;
         std::filesystem::path scene_path = "benchmarks/optics_keplerian_stars_v1.json";
         std::optional<std::array<double, 3>> start_camera;
         std::optional<std::array<int, 2>> start_inspect;
         std::optional<gravastar::studio::Maths> start_maths;
+        std::optional<gravastar::rendering::Look> start_look;
         for (int i = 1; i < argc; ++i) {
             const std::string_view arg(argv[i]);
             if (arg == "--help") {
@@ -81,12 +83,16 @@ int main(int argc, char **argv) {
                              "--scene benchmarks/X.json: angular-patch scene to render (FP64 GPU)\n"
                              "--camera r,theta,phi: start camera (clamped to the orbit limits)\n"
                              "--maths fast|accurate: FP32 preview (default) or FP64 reference\n"
+                             "--look gold|glass|blue|radio|plain: colours and starting view (default gold)\n"
+                             "--rows 96|192|288|384|720|1080: start resolution\n"
+                             "--until-finished: close when the image is complete (with --screenshot,\n"
+                             "  saves it first); prints the timings\n"
                              "--inspect x,y: re-trace that render pixel on the CPU at start\n"
                              "--screenshot image.ppm: last presented frame, panels included\n"
                              "--smoke: calibration pattern only; 24 frames, resize/minimize/restore "
                              "and exact compute-image captures\n"
                              "--render-smoke: real render; quality change, long-job cancel, resize, "
-                             "minimize/restore, camera change, finished image screenshot\n"
+                             "minimize/restore, camera change, look change, finished image screenshot\n"
                              "Escape closes the window. Minimized windows suspend GPU dispatch.\n";
                 return 0;
             }
@@ -98,6 +104,10 @@ int main(int argc, char **argv) {
                 render_smoke = true;
                 continue;
             }
+            if (arg == "--until-finished") {
+                until_finished = true;
+                continue;
+            }
             if (++i == argc)
                 throw std::invalid_argument("Missing value for " + std::string(arg));
             const std::string_view value(argv[i]);
@@ -107,6 +117,8 @@ int main(int argc, char **argv) {
                 width = integer(value);
             else if (arg == "--height")
                 height = integer(value);
+            else if (arg == "--rows")
+                start_rows = integer(value);
             else if (arg == "--frames")
                 frames = integer(value);
             else if (arg == "--capture")
@@ -124,6 +136,8 @@ int main(int argc, char **argv) {
                     start_maths = gravastar::studio::Maths::accurate;
                 else
                     throw std::invalid_argument("--maths must be fast or accurate");
+            } else if (arg == "--look") {
+                start_look = gravastar::rendering::parse_look(value);
             } else if (arg == "--inspect") {
                 std::array<int, 2> xy{};
                 if (std::sscanf(std::string(value).c_str(), "%d,%d", &xy[0], &xy[1]) != 2)
@@ -166,6 +180,13 @@ int main(int argc, char **argv) {
             if (!scene->angular)
                 throw std::runtime_error("The studio renders angular-patch scenes only");
         }
+        // The render smoke test keeps the plain look unless --look says otherwise.
+        auto look = start_look.value_or(render_smoke ? gravastar::rendering::Look::plain
+                                                     : gravastar::rendering::Look::gold);
+        bool keep_view = false; // changing the look only recolours the image
+        std::optional<gravastar::optics::Scene> file_scene = scene; // as loaded
+        if (scene)
+            scene = gravastar::rendering::look_view(*file_scene, look);
         gravastar::platform::Window window(
             width, height, "GravastarLab | Vulkan presentation diagnostic | Esc to close");
         Interface interface(window.native_handle());
@@ -177,13 +198,17 @@ int main(int argc, char **argv) {
         std::array<float, 240> frame_ms{};
         std::size_t frame_slot = 0;
         // Render heights at the scene's aspect ratio.
-        constexpr std::array<int, 4> heights{96, 192, 288, 384};
-        int quality = 1;
+        constexpr std::array<int, 6> heights{96, 192, 288, 384, 720, 1080};
+        const auto rows = std::find(heights.begin(), heights.end(), start_rows);
+        if (rows == heights.end())
+            throw std::invalid_argument("--rows must be 96, 192, 288, 384, 720 or 1080");
+        int quality = static_cast<int>(rows - heights.begin());
         // Live view starts in Fast; the render smoke test keeps the reference
         // path unless --maths says otherwise.
         auto maths = start_maths.value_or(render_smoke ? gravastar::studio::Maths::accurate
                                                        : gravastar::studio::Maths::fast);
         std::optional<gravastar::studio::ProgressiveRender> render;
+        int finished_frames = 0;
         // Orbit camera in the scene's BL coordinates around the axis. Elevation
         // stops 0.05 rad short of either pole (the launch frame's polar margin),
         // so the view never flips; distance stays inside the escape sphere.
@@ -192,6 +217,7 @@ int main(int argc, char **argv) {
         };
         Camera camera, home;
         std::vector<std::pair<std::string, Camera>> bookmarks;
+        gravastar::studio::Inspection inspection;
         double r_min = 2.5, r_max = 9.0;
         if (scene) {
             home = {scene->position[1], scene->position[2], scene->position[3]};
@@ -216,13 +242,33 @@ int main(int argc, char **argv) {
             return s;
         };
         auto restart = [&] {
-            render->start({current_scene(), maths, scene_path.filename().string()});
+            render->start({current_scene(), maths, scene_path.filename().string(), look});
+        };
+        // A look brings its own camera and disk, which needs a new trace. With
+        // keep_view only the colours change and nothing is traced again.
+        std::string emission_message;
+        auto change_look = [&](gravastar::rendering::Look next) {
+            try {
+                if (keep_view) {
+                    look = next;
+                    render->set_look(look);
+                    return;
+                }
+                scene = gravastar::rendering::look_view(*file_scene, next);
+                look = next;
+                home = {scene->position[1], scene->position[2], scene->position[3]};
+                camera = home;
+                r_max = 0.9 * scene->settings.outer_radius;
+                inspection = {};
+                emission_message.clear();
+                restart();
+            } catch (const std::exception &e) {
+                emission_message = e.what();
+            }
         };
         std::vector<gravastar::studio::SceneEntry> scenes;
         int scene_index = -1;
         std::optional<gravastar::optics::StarCatalogue> saved_background;
-        std::string emission_message;
-        gravastar::studio::Inspection inspection;
         if (scene && start_inspect) {
             clamp_camera();
             inspection = gravastar::studio::inspect(current_scene(), (*start_inspect)[0],
@@ -262,10 +308,10 @@ int main(int argc, char **argv) {
         std::uint64_t title_frame = UINT64_MAX, frames_before_minimize{};
         // --render-smoke: scripted lifecycle of the real render path.
         enum class Step { first_image, long_job, cancelled, resized, minimized, restored,
-                          finishing, screenshot_taken, done };
+                          finishing, recoloured, screenshot_taken, done };
         Step step = Step::first_image;
         auto step_time = start;
-        double cancel_seconds = -1;
+        double cancel_seconds = -1, traced_milliseconds = 0;
         std::uint64_t recreations_before = 0, presented_at_minimize = 0;
         bool minimize_seen = false, frames_while_minimized = false;
         const std::filesystem::path render_shot = "out/window-render-smoke/final.ppm";
@@ -335,6 +381,21 @@ int main(int argc, char **argv) {
                     break;
                 case Step::finishing:
                     if (st.generation >= 4 && st.finished) {
+                        // Another look of the finished image: same rays, new colours.
+                        traced_milliseconds = st.gpu_milliseconds;
+                        if (look != gravastar::rendering::Look::plain) {
+                            look = look == gravastar::rendering::Look::blue
+                                       ? gravastar::rendering::Look::gold
+                                       : gravastar::rendering::Look::blue;
+                            render->set_look(look);
+                        }
+                        next(Step::recoloured);
+                    }
+                    break;
+                case Step::recoloured:
+                    if (st.look == look) {
+                        if (st.generation != 4 || st.gpu_milliseconds != traced_milliseconds)
+                            throw std::runtime_error("Changing the look traced rays again");
                         renderer.screenshot(render_shot);
                         next(Step::screenshot_taken);
                     }
@@ -459,7 +520,8 @@ int main(int argc, char **argv) {
                                                       int(i) == scene_index)) {
                                     try {
                                         auto next = gravastar::studio::load_scene(scenes[i].path);
-                                        scene = next;
+                                        scene = gravastar::rendering::look_view(next, look);
+                                        file_scene = next;
                                         scene_path = scenes[i].path;
                                         scene_index = static_cast<int>(i);
                                         home = {scene->position[1], scene->position[2],
@@ -487,9 +549,20 @@ int main(int argc, char **argv) {
                         maths == gravastar::studio::Maths::fast
                             ? "Showing: FAST preview, small rounding errors."
                             : "Showing: ACCURATE, full reference maths.");
-                    ImGui::TextUnformatted("Colours: diagnostic mapping of linear data.");
-                    const char *labels[] = {"96 rows", "192 rows", "288 rows", "384 rows"};
-                    if (ImGui::Combo("Resolution", &quality, labels, 4))
+                    if (ImGui::BeginCombo("Look",
+                                          std::string(gravastar::rendering::look_name(look)).c_str())) {
+                        for (const auto next : gravastar::rendering::all_looks)
+                            if (ImGui::Selectable(
+                                    std::string(gravastar::rendering::look_name(next)).c_str(),
+                                    next == look) &&
+                                next != look)
+                                change_look(next);
+                        ImGui::EndCombo();
+                    }
+                    ImGui::Checkbox("Keep my camera and disk when I change look", &keep_view);
+                    const char *labels[] = {"96 rows",  "192 rows", "288 rows",
+                                            "384 rows", "720 rows", "1080 rows"};
+                    if (ImGui::Combo("Resolution", &quality, labels, 6))
                         restart();
                     if (ImGui::Button("Restart"))
                         restart();
@@ -555,11 +628,16 @@ int main(int argc, char **argv) {
                     ImGui::Text("Re-traced on CPU: %zu (core %zu, near tangency %zu)", fallback,
                                 st.fallback[1], st.fallback[2]);
                     ImGui::Text("Near-tangent flags on CPU re-traces: %zu", st.near_tangent);
+                    if (st.unresolved > 0)
+                        ImGui::TextColored(ImVec4(1, .5F, .3F, 1),
+                                           "Rays without an answer: %zu (drawn black)", st.unresolved);
                     if (!st.error.empty())
                         ImGui::TextColored(ImVec4(1, .4F, .4F, 1), "Error: %s", st.error.c_str());
                     ImGui::End();
                     gravastar::studio::science_panel(gravastar::studio::with_maths(*scene, maths),
-                                                     scene_path.filename().string());
+                                                     scene_path.filename().string(), look);
+                    gravastar::studio::label_strip(
+                        *scene, look, maths == gravastar::studio::Maths::fast);
                     if (gravastar::studio::emission_panel(*scene, saved_background,
                                                           emission_message))
                         restart();
@@ -571,7 +649,9 @@ int main(int argc, char **argv) {
             if (render && render->fetch(view, view_width, view_height))
                 renderer.set_source(static_cast<std::uint32_t>(view_width),
                                     static_cast<std::uint32_t>(view_height), view);
-            const auto status = renderer.draw(extent[0], extent[1], 0);
+            const auto status = renderer.draw(
+                extent[0], extent[1],
+                render && render->status().look != gravastar::rendering::Look::plain ? 1U : 0U);
             if (status != gravastar::rendering::vulkan::FrameStatus::presented) {
                 window.wait(0.01);
                 continue;
@@ -594,6 +674,16 @@ int main(int argc, char **argv) {
                              " | " + std::to_string(statistics.width) + " x " +
                              std::to_string(statistics.height) + " | Esc to close");
             }
+            if (until_finished && render) {
+                const auto st = render->status();
+                if (!st.error.empty())
+                    throw std::runtime_error("render: " + st.error);
+                // One frame shows the finished image, the next one saves it.
+                if (st.finished && ++finished_frames == 2 && !screenshot.empty())
+                    renderer.screenshot(screenshot);
+                if (finished_frames >= 4)
+                    break;
+            }
             if (frames > 0 && !screenshot.empty() &&
                 statistics.presented + 1 == static_cast<std::uint64_t>(frames))
                 renderer.screenshot(screenshot); // taken by the final frame
@@ -608,7 +698,9 @@ int main(int argc, char **argv) {
                       << st.rays_total << " level=" << st.level << " finished=" << st.finished
                       << " gpu_s=" << st.gpu_milliseconds / 1000 << " maths="
                       << (maths == gravastar::studio::Maths::fast ? "fast" : "accurate")
-                      << " shown=" << view_width << 'x'
+                      << " look=" << gravastar::rendering::look_key(st.look)
+                      << " edge_rays=" << st.edge_rays << " unresolved=" << st.unresolved << " colour_s=" << st.colour_seconds
+                      << " seconds=" << st.seconds << " shown=" << view_width << 'x'
                       << view_height << " error=" << (st.error.empty() ? "none" : st.error)
                       << '\n';
         }
@@ -660,7 +752,7 @@ int main(int argc, char **argv) {
             if (!st.finished || st.generation != 4 || result.overlay_frames == 0)
                 throw std::runtime_error("Render smoke lifecycle incomplete");
             std::cout << "PASS: real render, quality change, long-job cancel, resize, minimize, "
-                         "camera change and screenshot\n";
+                         "camera change, look change and screenshot\n";
             return 0;
         }
         if (smoke &&
