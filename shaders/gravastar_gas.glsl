@@ -11,6 +11,8 @@
 #ifndef GRAVASTAR_GAS_GLSL
 #define GRAVASTAR_GAS_GLSL
 
+const float GAS_OPAQUE = 0.003; // gas_opaque in gas.hpp
+
 struct GasModel {
     float mass, spin, inner, outer, thickness, depth, stride, time;
 };
@@ -82,10 +84,30 @@ void gas_place(REAL y[8], REAL d[8], bool north, out vec3 p, out vec3 v) {
     p = float(y[1]) * n;
     v = float(d[1]) * n + float(y[1]) * dn;
 }
+// Cubic through both ends of a step with their rates; w from 0 to 1.
+vec3 gas_path(vec3 a, vec3 va, vec3 b, vec3 vb, float h, float w) {
+    float w2 = w * w, w3 = w2 * w;
+    return (2.0 * w3 - 3.0 * w2 + 1.0) * a + (w3 - 2.0 * w2 + w) * h * va + (3.0 * w2 - 2.0 * w3) * b +
+           (w3 - w2) * h * vb;
+}
+// Photon frequency seen by gas on the circular orbit of the exterior (Kerr)
+// metric in the midplane.
+float gas_frequency(GasModel m, float R, float pt, float axial) {
+    float omega = sqrt(m.mass) / (R * sqrt(R) + m.spin * sqrt(m.mass));
+    float c = 2.0 * m.mass / R, turn = 1.0 - m.spin * omega;
+    float ut = 1.0 / sqrt(1.0 - (R * R + m.spin * m.spin) * omega * omega - c * turn * turn);
+    return abs(pt + omega * axial) * ut;
+}
+void gas_cross(GasModel m, inout GasState s, vec3 p, float pt, float axial) {
+    s.plane_r = length(p.xy);
+    s.plane_phi = atan(p.y, p.x);
+    s.plane_g = 1.0 / gas_frequency(m, s.plane_r, pt, axial);
+    s.plane_through = s.through;
+}
 // Adds the gas on one accepted step from y (rates d) to z (rates e), length h.
 void gas_step(GasModel m, inout GasState s, REAL y[8], REAL d[8], REAL z[8], REAL e[8], REAL step_length,
               bool north) {
-    if (s.through < 0.003 || (float(y[1]) < m.inner && float(z[1]) < m.inner))
+    if (s.through < GAS_OPAQUE || (float(y[1]) < m.inner && float(z[1]) < m.inner))
         return;
     vec3 a, va, b, vb;
     gas_place(y, d, north, a, va);
@@ -96,28 +118,33 @@ void gas_step(GasModel m, inout GasState s, REAL y[8], REAL d[8], REAL z[8], REA
     float h = float(step_length), span = length(b - a), rate = span / h; // length per affine step
     float ds = m.stride * max(1.0, length(a.xy) / 8.0);
     float pt = float(y[4]), axial = float(y[2] * y[7] - y[3] * y[6]);
-    float before = a.z;
     float at = s.offset * ds;
-    for (; at < span && s.through > 0.003; at += ds) {
-        // Cubic through both ends with their rates.
-        float w = at / span, w2 = w * w, w3 = w2 * w;
-        vec3 p = (2.0 * w3 - 3.0 * w2 + 1.0) * a + (w3 - 2.0 * w2 + w) * h * va +
-                 (3.0 * w2 - 2.0 * w3) * b + (w3 - w2) * h * vb;
-        float R = length(p.xy), previous = before;
-        before = p.z;
+    // First crossing of the midplane, found on the curve itself so that it
+    // does not depend on where the samples fall.
+    float crossing = 2.0 * span;
+    vec3 plane = vec3(0.0);
+    if (s.plane_r == 0.0 && a.z * b.z < 0.0) {
+        // False position: steps are short, so the curve is nearly straight.
+        float low = 0.0, high = 1.0, below = a.z, above = b.z, w = 0.0;
+        for (int i = 0; i < 5; ++i) {
+            w = low + (high - low) * below / (below - above);
+            plane = gas_path(a, va, b, vb, h, w);
+            if (plane.z * a.z > 0.0) { low = w; below = plane.z; } else { high = w; above = plane.z; }
+        }
+        float R = length(plane.xy);
+        if (R > m.inner && R < m.outer)
+            crossing = w * span;
+    }
+    for (; at < span && s.through > GAS_OPAQUE; at += ds) {
+        if (at > crossing) {
+            crossing = 2.0 * span;
+            gas_cross(m, s, plane, pt, axial);
+        }
+        vec3 p = gas_path(a, va, b, vb, h, at / span);
+        float R = length(p.xy);
         if (R <= m.inner || R >= m.outer)
             continue;
-        // Circular orbit of the exterior (Kerr) metric in the midplane.
-        float omega = sqrt(m.mass) / (R * sqrt(R) + m.spin * sqrt(m.mass));
-        float c = 2.0 * m.mass / R, turn = 1.0 - m.spin * omega;
-        float ut = 1.0 / sqrt(1.0 - (R * R + m.spin * m.spin) * omega * omega - c * turn * turn);
-        float nu = abs(pt + omega * axial) * ut, g = 1.0 / nu;
-        if (s.plane_r == 0.0 && previous * p.z <= 0.0) {
-            s.plane_r = R;
-            s.plane_phi = atan(p.y, p.x);
-            s.plane_g = g;
-            s.plane_through = s.through;
-        }
+        float nu = gas_frequency(m, R, pt, axial), g = 1.0 / nu;
         vec2 gas = gas_density(m, p, R);
         if (gas.x <= 0.0)
             continue;
@@ -129,6 +156,8 @@ void gas_step(GasModel m, inout GasState s, REAL y[8], REAL d[8], REAL z[8], REA
         s.heat += light * g * pow(q, 0.75);
         s.through *= kept;
     }
+    if (crossing <= span && s.through > GAS_OPAQUE)
+        gas_cross(m, s, plane, pt, axial);
     s.offset = (at - span) / ds;
 }
 #endif

@@ -112,6 +112,30 @@ Place place(const o::Parameters &g, const o::Point &point) {
             point.affine,
             o::axial_momentum(y, point.chart)};
 }
+// Cubic through both ends of a step with their rates; w from 0 to 1.
+V3 path(const Place &a, const Place &b, float h, float w) {
+    const float w2 = w * w, w3 = w2 * w;
+    const float c0 = 2 * w3 - 3 * w2 + 1, c1 = (w3 - 2 * w2 + w) * h, c2 = 3 * w2 - 2 * w3,
+                c3 = (w3 - w2) * h;
+    return {c0 * a.p.x + c1 * a.v.x + c2 * b.p.x + c3 * b.v.x,
+            c0 * a.p.y + c1 * a.v.y + c2 * b.p.y + c3 * b.v.y,
+            c0 * a.p.z + c1 * a.v.z + c2 * b.p.z + c3 * b.v.z};
+}
+// Photon frequency seen by gas on the circular orbit of the exterior (Kerr)
+// metric in the midplane.
+float frequency(const Model &m, float R, float pt, float axial) {
+    const float omega = std::sqrt(m.mass) / (R * std::sqrt(R) + m.spin * std::sqrt(m.mass));
+    const float c = 2 * m.mass / R, turn = 1 - m.spin * omega;
+    const float ut =
+        1 / std::sqrt(1 - (R * R + m.spin * m.spin) * omega * omega - c * turn * turn);
+    return std::abs(pt + omega * axial) * ut;
+}
+void cross(const Model &m, GasSample &s, V3 p, float pt, float axial) {
+    s.plane_radius = std::hypot(p.x, p.y);
+    s.plane_azimuth = std::atan2(p.y, p.x);
+    s.plane_redshift = 1 / frequency(m, s.plane_radius, pt, axial);
+    s.plane_through = s.through;
+}
 void add_step(const Model &m, GasSample &s, const Place &a, const Place &b, float pt) {
     const float ra = std::hypot(a.p.x, a.p.y), rb = std::hypot(b.p.x, b.p.y);
     const float top = 6 * m.thickness * std::max(ra, rb) + .2F;
@@ -122,29 +146,35 @@ void add_step(const Model &m, GasSample &s, const Place &a, const Place &b, floa
     if (!(h > 0) || !(span > 0))
         return;
     const float rate = span / h, ds = m.stride * std::max(1.F, ra / 8), axial = float(a.axial);
-    float before = a.p.z, at = s.offset * ds;
-    for (; at < span && s.through > .003F; at += ds) {
-        const float w = at / span, w2 = w * w, w3 = w2 * w;
-        const float c0 = 2 * w3 - 3 * w2 + 1, c1 = (w3 - 2 * w2 + w) * h, c2 = 3 * w2 - 2 * w3,
-                    c3 = (w3 - w2) * h;
-        const V3 p{c0 * a.p.x + c1 * a.v.x + c2 * b.p.x + c3 * b.v.x,
-                   c0 * a.p.y + c1 * a.v.y + c2 * b.p.y + c3 * b.v.y,
-                   c0 * a.p.z + c1 * a.v.z + c2 * b.p.z + c3 * b.v.z};
-        const float R = std::hypot(p.x, p.y), previous = before;
-        before = p.z;
+    float at = s.offset * ds;
+    // First crossing of the midplane, found on the curve itself so that it
+    // does not depend on where the samples fall.
+    float crossing = 2 * span;
+    V3 plane{};
+    if (s.plane_radius == 0 && a.p.z * b.p.z < 0) {
+        // False position: steps are short, so the curve is nearly straight.
+        float low = 0, high = 1, below = a.p.z, above = b.p.z, w = 0;
+        for (int i = 0; i < 5; ++i) {
+            w = low + (high - low) * below / (below - above);
+            plane = path(a, b, h, w);
+            if (plane.z * a.p.z > 0)
+                low = w, below = plane.z;
+            else
+                high = w, above = plane.z;
+        }
+        if (const float R = std::hypot(plane.x, plane.y); R > m.inner && R < m.outer)
+            crossing = w * span;
+    }
+    for (; at < span && s.through > gas_opaque; at += ds) {
+        if (at > crossing) {
+            crossing = 2 * span;
+            cross(m, s, plane, pt, axial);
+        }
+        const V3 p = path(a, b, h, at / span);
+        const float R = std::hypot(p.x, p.y);
         if (R <= m.inner || R >= m.outer)
             continue;
-        const float omega = std::sqrt(m.mass) / (R * std::sqrt(R) + m.spin * std::sqrt(m.mass));
-        const float c = 2 * m.mass / R, turn = 1 - m.spin * omega;
-        const float ut =
-            1 / std::sqrt(1 - (R * R + m.spin * m.spin) * omega * omega - c * turn * turn);
-        const float nu = std::abs(pt + omega * axial) * ut, g = 1 / nu;
-        if (s.plane_radius == 0 && previous * p.z <= 0) {
-            s.plane_radius = R;
-            s.plane_azimuth = std::atan2(p.y, p.x);
-            s.plane_redshift = g;
-            s.plane_through = s.through;
-        }
+        const float nu = frequency(m, R, pt, axial), g = 1 / nu;
         const auto gas = density(m, p, R);
         if (gas.density <= 0)
             continue;
@@ -156,6 +186,8 @@ void add_step(const Model &m, GasSample &s, const Place &a, const Place &b, floa
         s.heat += light * g * std::pow(q, .75F);
         s.through *= kept;
     }
+    if (crossing <= span && s.through > gas_opaque)
+        cross(m, s, plane, pt, axial);
     s.offset = (at - span) / ds;
 }
 } // namespace
@@ -172,7 +204,7 @@ void add_gas(const GasDisk &gas, const o::Scene &scene, const o::Trace &trace, G
             continue;
         }
         const auto to = place(g, point);
-        if (last && sample.through >= .003F &&
+        if (last && sample.through >= gas_opaque &&
             !(last->state[1] < gas.inner && point.state[1] < gas.inner))
             add_step(m, sample, from, to, float(last->state[4]));
         last = &point;

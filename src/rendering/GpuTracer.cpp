@@ -270,6 +270,9 @@ GpuTracer::Result GpuTracer::run(const o::Scene &s, std::span<const o::State> st
                         continue;
                     }
                     ray.reason = 0;
+                    ray.hidden = ray.gpu_outcome == 4;
+                    if (ray.hidden)
+                        continue;
                     auto &t = ray.trace;
                     t.outcome = ray.gpu_outcome == 1   ? o::Outcome::escaped
                                 : ray.gpu_outcome == 2 ? o::Outcome::emitted

@@ -95,11 +95,18 @@ starting at its own fixed offset so that steps show as fine grain, not bands.
 The GPU build is `shaders/gravastar_gas.glsl`; rays redone on the CPU use its
 twin, `src/rendering/gas.cpp`.
 
-Measured on llvmpipe, gold, low camera, Fast, 1280x720: 14.0 s against 8.2 s
-with the flat disk (GPU part 9.3 s against 4.1 s). Test `gas_gpu_vs_cpu`, 1,296
-rays in FP64: GPU and CPU gas light differ by 1.2e-4 at the 99th percentile and
-0.012 at most, where the brightest ray has 9.6. At the midplane the gas redshift
-matches the flat disk's, from separate code, within 0.2% for 95% of rays.
+A ray ends once the gas in front lets less than 0.3% of the light behind through
+(`gas_opaque`). In the low gold view that is 45% of the rays, and it halves the
+number of integration steps. Sparks sit where the path itself meets the
+midplane, not at the nearest sample, so they keep still from frame to frame.
+
+Measured on llvmpipe, gold, low camera, Fast, 640x360 with 4 rays per pixel and
+Cinematic effects: 9.3 s, against 11.4 s before rays could end early and 6.5 s
+with the flat disk. Runs on that machine vary by a tenth or more. Test
+`gas_gpu_vs_cpu`, 1,296 rays in FP64: GPU and CPU gas light differ by 9e-5 at
+the 99th percentile and 0.019 at most, where the brightest ray has 10. At the
+midplane the gas radius and redshift match the flat disk's, from separate code,
+within 1e-5 for 95% of rays.
 
 ## Saving a picture
 

@@ -361,13 +361,16 @@ ProgressiveRender::trace_pixels(const o::Scene &s, const RenderJob &job,
         for (const auto &ray : result.rays) {
             tangent += !ray.trace.tangencies.empty();
             const auto outcome = ray.trace.outcome;
-            unresolved += outcome != o::Outcome::escaped && outcome != o::Outcome::emitted &&
+            unresolved += !ray.hidden && outcome != o::Outcome::escaped && outcome != o::Outcome::emitted &&
                           outcome != o::Outcome::capture_surface;
         }
         parallel_ranges(count, [&](std::size_t begin_ray, std::size_t end_ray) {
             for (std::size_t i = begin_ray; i < end_ray; ++i)
-                out[first + i] =
-                    rendering::light_sample(s, camera.frame, initial[i], result.rays[i].trace);
+                if (result.rays[i].hidden)
+                    out[first + i].kind = rendering::LightSample::Kind::dark;
+                else
+                    out[first + i] =
+                        rendering::light_sample(s, camera.frame, initial[i], result.rays[i].trace);
             if (job.gas)
                 for (std::size_t i = begin_ray; i < end_ray; ++i)
                     gas_out[first + i] = result.rays[i].gas;

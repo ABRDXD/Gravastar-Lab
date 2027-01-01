@@ -398,7 +398,10 @@ std::vector<std::uint32_t> find_edges(const LightMap &map) {
         return high > 1.6F * low + .02F || std::abs(a.through - b.through) > .3F;
     };
     auto apart = [&](std::size_t i, std::size_t j) {
-        return differs(map.samples[i], map.samples[j]) || (gas && gas_differs(map.gas[i], map.gas[j]));
+        // What lies behind thick gas can't be seen, so it makes no edge.
+        const bool seen = !gas || std::min(map.gas[i].through, map.gas[j].through) >= gas_opaque;
+        return (seen && differs(map.samples[i], map.samples[j])) ||
+               (gas && gas_differs(map.gas[i], map.gas[j]));
     };
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {

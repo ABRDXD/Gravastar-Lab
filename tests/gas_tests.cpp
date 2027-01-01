@@ -42,12 +42,17 @@ int main() {
 
         std::vector<double> light_gap, through_gap, radius_gap, redshift_gap;
         double brightest = 0;
-        std::size_t lit = 0, hidden = 0;
+        std::size_t lit = 0, hidden = 0, stopped = 0;
         for (std::size_t i = 0; i < start.size(); ++i) {
             const auto &a = with.rays[i].gas;
-            GRAVASTAR_REQUIRE(with.rays[i].trace.outcome == without.rays[i].trace.outcome &&
-                                  with.rays[i].trace.final.state == without.rays[i].trace.final.state,
+            // Rays end early only where the gas hides the rest.
+            GRAVASTAR_REQUIRE(with.rays[i].hidden
+                                  ? a.through < r::gas_opaque
+                                  : with.rays[i].trace.outcome == without.rays[i].trace.outcome &&
+                                        with.rays[i].trace.final.state ==
+                                            without.rays[i].trace.final.state,
                               "gas must not change a light path");
+            stopped += with.rays[i].hidden;
             GRAVASTAR_REQUIRE(a.light >= 0 && a.through >= 0 && a.through <= 1 && a.heat >= 0 &&
                                   std::isfinite(a.light) && std::isfinite(a.heat),
                               "gas light is positive and hides at most everything");
@@ -73,13 +78,14 @@ int main() {
                 redshift_gap.push_back(std::abs(double(e.plane_redshift) / disk.redshift - 1));
             }
         }
-        GRAVASTAR_REQUIRE(lit > start.size() / 4 && lit < start.size() && hidden > 0,
+        GRAVASTAR_REQUIRE(lit > start.size() / 4 && lit < start.size() && hidden > 0 &&
+                              stopped > 0,
                           "the view has gas, sky and places where gas hides all");
         auto at = [](std::vector<double> v, double part) {
             std::sort(v.begin(), v.end());
             return v[std::size_t(part * double(v.size() - 1))];
         };
-        std::cout << name << ": rays=" << start.size() << " lit=" << lit << " hidden=" << hidden
+        std::cout << name << ": rays=" << start.size() << " lit=" << lit << " hidden=" << hidden << " stopped=" << stopped
                   << " brightest=" << brightest << " light gap median=" << at(light_gap, .5)
                   << " 99%=" << at(light_gap, .99) << " max=" << at(light_gap, 1)
                   << " through gap 99%=" << at(through_gap, .99) << " max=" << at(through_gap, 1)
@@ -91,9 +97,8 @@ int main() {
         GRAVASTAR_REQUIRE(at(light_gap, .99) < 5e-4 && at(light_gap, 1) < .05 &&
                               at(through_gap, .99) < 1e-4 && at(through_gap, 1) < .01,
                           "GPU and CPU must agree");
-        // The sum notes the midplane at the first sample past it, hence the radius gap.
-        GRAVASTAR_REQUIRE(redshift_gap.size() > start.size() / 4 && at(radius_gap, .95) < .15 &&
-                              at(redshift_gap, .95) < .005,
+        GRAVASTAR_REQUIRE(redshift_gap.size() > start.size() / 4 && at(radius_gap, .95) < .001 &&
+                              at(redshift_gap, .95) < 1e-5,
                           "gas at the midplane must match the thin disk");
     }
     std::cout << "PASS: gas\n";

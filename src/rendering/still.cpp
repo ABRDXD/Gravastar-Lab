@@ -72,7 +72,10 @@ bool trace_light(GpuTracer &tracer, const o::Scene &s, const GasDisk *gas,
             return false;
         begin = std::chrono::steady_clock::now();
         each(count, [&](std::size_t i) {
-            out[first + i] = light_sample(s, camera.frame, initial[i], result.rays[i].trace);
+            if (result.rays[i].hidden)
+                out[first + i].kind = LightSample::Kind::dark;
+            else
+                out[first + i] = light_sample(s, camera.frame, initial[i], result.rays[i].trace);
             if (gas)
                 gas_out[first + i] = result.rays[i].gas;
         });

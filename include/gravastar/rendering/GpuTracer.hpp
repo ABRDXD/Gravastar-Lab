@@ -21,9 +21,12 @@ class GpuTracer final {
                                                "null_drift"};
     struct Ray {
         optics::Trace trace;  // GPU result, or the CPU re-trace when flagged
-        int gpu_outcome{};    // 0 needs_cpu, 1 escaped, 2 emitted, 3 capture
+        int gpu_outcome{};    // 0 needs_cpu, 1 escaped, 2 emitted, 3 capture, 4 hidden
         int reason{};         // index into reasons
         GasSample gas;        // only filled when tracing with a gas disk
+        // The gas in front lets less than gas_opaque through, so the path was
+        // not followed to its end and `trace` has no outcome.
+        bool hidden{};
     };
     struct Result {
         std::vector<Ray> rays;

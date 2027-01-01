@@ -14,6 +14,9 @@ struct GasDisk {
     double stride{.05};         // distance between samples along the path
     double time{44.8};          // orbital motion that has wound up the pattern
 };
+// Gas that lets less than this through hides what is behind it: 0.3%, before
+// any glow. The sum stops there, and so does the GPU's path.
+inline constexpr float gas_opaque = .003F;
 // Throws std::invalid_argument unless the values and the scene fit together:
 // the gas must orbit where the metric is exactly Kerr.
 void check_gas(const GasDisk &, const optics::Scene &);

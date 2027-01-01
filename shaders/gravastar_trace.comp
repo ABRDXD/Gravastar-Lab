@@ -369,6 +369,13 @@ void main() {
         for (int i = 0; i < 8; ++i) y[i] = trial.next[i];
         s += h;
         ++accepted;
+#ifdef GRAVASTAR_GAS
+        if (gas.through < GAS_OPAQUE) { // nothing behind can be seen
+            outcome = 4u;
+            reason = 0u;
+            break;
+        }
+#endif
 #ifndef GRAVASTAR_CORE_CHART
         if (y[2] * y[2] + y[3] * y[3] >= switch_q) {
             switch_patch(y);
