@@ -125,7 +125,7 @@ void light_rule_tests() {
 // Edges alone leave wrong stars in the gold look; the light rule removes them.
 void light_test() {
     std::ifstream in(GRAVASTAR_SOURCE_ROOT "/benchmarks/optics_keplerian_stars_v1.json");
-    const auto look = r::Look::gold;
+    const auto look = r::Look::glass;
     auto s = r::look_view(o::parse_scene(gravastar::tools::Json::parse(in)), look);
     s.width = 640;
     s.height = 360;
@@ -153,10 +153,10 @@ void light_test() {
         return count;
     };
     const int before = wrong(edges), after = wrong(light);
-    std::cout << "gold 640x360: pixels over 8 levels " << before << " -> " << after << ", redone "
+    std::cout << "glass 640x360: pixels over 8 levels " << before << " -> " << after << ", redone "
               << some.redone << " -> " << more.redone << " of " << more.rays << '\n';
     require(before > 0, "the edge rule alone leaves wrong stars here");
-    require(after == 0, "no pixel of the gold look is more than 8 levels off");
+    require(after == 0, "no pixel of the glass look is more than 8 levels off");
     require(more.redone > some.redone && more.redone < more.rays / 5, "only a small share is redone");
     const std::atomic<bool> stop{true};
     require(r::trace_careful_light(fast, accurate, s, look, light, {}, {}, &stop).cancelled,
