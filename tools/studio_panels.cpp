@@ -14,6 +14,21 @@ namespace gravastar::studio {
 namespace o = optics;
 namespace g = geometry;
 
+namespace {
+// True during the first frame after the window got its current size.
+bool resized(ImVec2 size) {
+    static ImVec2 seen;
+    static int frame = -1;
+    static bool changed = false;
+    if (frame != ImGui::GetFrameCount()) {
+        frame = ImGui::GetFrameCount();
+        changed = seen.x != size.x || seen.y != size.y;
+        seen = size;
+    }
+    return changed;
+}
+} // namespace
+
 void place(Side side, float top, float width, float height, bool fold) {
     const auto *viewport = ImGui::GetMainViewport();
     const float x = side == Side::left ? viewport->WorkPos.x + 12
@@ -21,12 +36,14 @@ void place(Side side, float top, float width, float height, bool fold) {
     // In a low window a panel that would start near or below the bottom edge is
     // folded to its title there, where it can be seen and opened.
     const float room = viewport->WorkSize.y, title = ImGui::GetFrameHeight() + 4;
-    const bool low = room - top < .6F * height;
+    const bool low = room - top < .6F * height, again = resized(viewport->WorkSize);
     if (low)
         top = std::max(0.F, room - (fold ? title : height + title));
-    ImGui::SetNextWindowPos(ImVec2(x, viewport->WorkPos.y + top), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(x, viewport->WorkPos.y + top), again ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowCollapsed(low && fold, ImGuiCond_FirstUseEver);
+    // In a narrow one the panels on the right fold too, or they hide the picture.
+    if ((low && fold) || (side == Side::right && viewport->WorkSize.x < 1200))
+        ImGui::SetNextWindowCollapsed(true, again ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
 }
 
 o::Scene load_scene(const std::filesystem::path &path) {

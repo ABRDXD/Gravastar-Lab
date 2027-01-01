@@ -160,8 +160,10 @@ Colour disk_colour(const LightSample &s, Look look, const LightMap &map, float d
     if (look == Look::radio)
         return {s.intensity, s.intensity, s.intensity};
     const float r = s.radius, inner = float(map.disk_inner), outer = float(map.disk_outer);
-    // Streaks wound up by orbital shear. The pattern is made up.
-    const float wound = s.azimuth + 44.8F / (r * std::sqrt(r));
+    // Streaks wound up by orbital shear: inner gas is ahead, so they trail
+    // behind the rotation (+phi). The pattern itself is made up.
+    const float root = std::sqrt(float(map.mass));
+    const float wound = s.azimuth - root / (r * std::sqrt(r) + float(map.spin) * root) * 44.8F;
     auto streak = [&](float fr, float fp, float shift) {
         return clouds({r * fr, std::cos(wound) * fp + shift, std::sin(wound) * fp + shift}, 5);
     };

@@ -502,7 +502,7 @@ int main(int argc, char **argv) {
                 ImGui_ImplGlfw_NewFrame();
                 ImGui::NewFrame();
                 frame_ms[frame_slot++ % frame_ms.size()] = 1000.0F / ImGui::GetIO().Framerate;
-                gravastar::studio::place(gravastar::studio::Side::left, 12, 360, 250);
+                gravastar::studio::place(gravastar::studio::Side::left, 12, 360, 224);
                 ImGui::Begin("GravastarLab studio");
                 ImGui::TextUnformatted(render ? "Rendering the scene below."
                                               : "Calibration pattern: not a black-hole image.");
@@ -554,7 +554,7 @@ int main(int argc, char **argv) {
                         }
                     }
                     const auto st = render->status();
-                    gravastar::studio::place(gravastar::studio::Side::left, 274, 360, 426);
+                    gravastar::studio::place(gravastar::studio::Side::left, 244, 360, 456);
                     ImGui::Begin("Render");
                     if (!scenes.empty()) {
                         const char *preview =
@@ -673,10 +673,9 @@ int main(int argc, char **argv) {
                     else
                         ImGui::Text("Refining: %d-pixel blocks, %zu rays, %.1f s", st.level,
                                     st.rays_done, st.seconds);
-                    ImGui::Text("GPU time %.2f s", st.gpu_milliseconds / 1000);
-                    ImGui::TextWrapped("CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
-                                       st.light_seconds, st.all_colour_seconds,
-                                       st.fallback_seconds);
+                    ImGui::TextWrapped("GPU %.2f s. CPU: light %.2f s, colours %.2f s, re-traces %.2f s",
+                                       st.gpu_milliseconds / 1000, st.light_seconds,
+                                       st.all_colour_seconds, st.fallback_seconds);
                     // Only a kernel's first use costs real time; later images reuse it.
                     if (st.preparation_milliseconds > 10)
                         ImGui::Text("One-time setup: %.2f s (included above)",

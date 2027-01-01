@@ -12,7 +12,8 @@
 
 namespace gravastar::studio {
 enum class Side { left, right };
-// Default position and size of a panel (first use only; the user may move it).
+// Default position and size of a panel. The user may move it; resizing the
+// window puts it back, or panels on the right would be left outside.
 void place(Side side, float top, float width, float height, bool fold = true);
 
 struct SceneEntry {

@@ -203,5 +203,44 @@ int main() {
     GRAVASTAR_REQUIRE(low.geometry.spin == s.geometry.spin && low.disk_motion == s.disk_motion &&
                           trace(low).unresolved == 0,
                       "the low view shows the same object and every ray resolves");
+
+    // 6. Disk streaks trail: gas further in has run ahead (+phi), so at a
+    // fixed azimuth the pattern shifts backwards as the radius grows.
+    r::LightMap sheet;
+    sheet.width = 400; // radius 3.5 to 8
+    sheet.height = 1200; // once around
+    sheet.fov = .6;
+    sheet.disk_inner = 3;
+    sheet.disk_outer = 16;
+    sheet.spin = .875;
+    for (int y = 0; y < sheet.height; ++y)
+        for (int x = 0; x < sheet.width; ++x) {
+            r::LightSample q;
+            q.kind = Kind::disk;
+            q.intensity = 1;
+            q.radius = 3.5F + 4.5F * float(x) / float(sheet.width);
+            q.azimuth = float(2 * std::numbers::pi * y / sheet.height);
+            sheet.samples.push_back(q);
+        }
+    for (float detail : {0.F, 1.F}) {
+        r::Effects fx;
+        fx.detail = detail;
+        const auto light = r::light_image(sheet, r::Look::gold, {.effects = fx});
+        auto level = [&](int x, int y) {
+            return std::log(double(light[std::size_t(y) * std::size_t(sheet.width) + std::size_t(x)][0]) + 1e-9);
+        };
+        double both = 0, along_r = 0, along_phi = 0;
+        for (int y = 1; y + 1 < sheet.height; ++y)
+            for (int x = 1; x + 1 < sheet.width; ++x) {
+                const double a = level(x + 1, y) - level(x - 1, y),
+                             b = level(x, y + 1) - level(x, y - 1);
+                both += a * b;
+                along_r += a * a;
+                along_phi += b * b;
+            }
+        const double lean = both / std::sqrt(along_r * along_phi);
+        std::cout << "streak lean, detail " << detail << ": " << lean << '\n';
+        GRAVASTAR_REQUIRE(lean > .02, "disk streaks trail behind the rotation");
+    }
     std::cout << "PASS: looks\n";
 }

@@ -40,6 +40,8 @@ The studio always shows these labels in a strip at the bottom.
   because magnification diverges on caustics. Where neighbouring rays land more
   than about 0.2 rad apart the map is not resolved and stars are left out.
 - **Clouds and streaks** are value noise. Detail finer than a pixel fades out.
+  The streaks are wound up by the real orbital speeds: gas further in has run
+  ahead, so they trail behind the rotation. The `looks` test checks the side.
 - **Edges:** pixels whose neighbours ended differently get four extra rays.
   `plain` has none.
 - **Glow and tone:** four blurs, then a filmic curve. `radio` uses one blur
@@ -66,8 +68,7 @@ changing one traces nothing again. `plain` and `radio` have none. Code:
 | One colour, Colour | Pull every colour towards one hue |
 | Colour fringes, Dark corners, Film grain | Flaws of real lenses and film |
 
-Natural is every look as designed: the same image, byte for byte, as before
-effects existed. Off removes the glow too. Cinematic is a strong preset.
+Natural is every look as designed, with no effect added. Off removes the glow too. Cinematic is a strong preset.
 
 "Low, tilted camera" puts the camera at r = 24, theta = 84.3 deg, turned 9 deg,
 with a disk from 3 to 16. Rays are traced for that camera; it is not a crop.
@@ -150,8 +151,12 @@ and varies between runs):
   (`emission` and `background` tests).
 - Unfinished images cost a quarter or less of what they did.
 - GPU results are read from cached memory where the driver offers it. This
-  machine has only one kind of memory, so the gain on an NVIDIA card is
-  expected but not measured.
+  machine has only one kind of memory, so that gain shows only on a real card.
+
+On an RTX 3050 laptop (one run each, 2027-01-01) the same gold view went from
+10.2 s to 4.7 s. The GPU's own share stayed the same (1.73 s and 1.71 s), so
+the whole gain is outside it. Of the 4.7 s, light took 0.79 s and colours
+0.90 s. Which change helped most was not measured there.
 
 The Render panel and the line printed on exit list this time: light (aiming
 rays, redshift, brightness), colours, and CPU re-traces.
