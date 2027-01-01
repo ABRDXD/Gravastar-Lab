@@ -45,4 +45,13 @@ struct BackgroundSample {
 BackgroundSample background_emission(const Parameters &, const Point &escape,
                                      double observer_frequency,
                                      const StarCatalogue &);
+// The sky at infinity: where a ray that left the traced region at `escape`
+// ends up, and its shift against an emitter at rest there. Exact Kerr light
+// paths outside the shell; `escape` must be on a ray that gets away.
+struct DistantSky {
+  std::array<double, 3> direction{}; // unit vector, Boyer-Lindquist angles
+  double redshift{};                 // nu_obs / nu_infinity
+};
+DistantSky distant_sky(const Parameters &, const Point &escape,
+                       double observer_frequency);
 } // namespace gravastar::optics

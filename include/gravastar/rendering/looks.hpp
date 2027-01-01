@@ -39,7 +39,7 @@ struct LightSample {
     float redshift{1};           // g = nu_observed / nu_emitted
     float intensity{};           // disk only: g^4 (r_in/r)^3
     float radius{}, azimuth{};   // disk only: Boyer-Lindquist hit point
-    std::array<float, 3> direction{}; // sky only: unit vector at the escape sphere
+    std::array<float, 3> direction{}; // sky only: unit vector, very far away
     std::uint32_t plain{0xff100c0cU}; // diagnostic colour, RGBA8
 };
 LightSample light_sample(const optics::Scene &, const optics::Frame &camera,

@@ -12,9 +12,18 @@ redshift or intensity. Code: `src/rendering/looks.cpp`, C++20 on the CPU.
 | Radio telescope | `radio` | 28, 20 deg, 32 deg | 3 to 6 |
 | Plain | `plain` | the scene's own | the scene's own |
 
-The first four move the escape sphere (the sky) from r = 10 to r = 60, with
-steps up to 1 and an affine budget of 300. The object, its spin and the disk's
-motion stay the scene's. A Kerr scene shows a black hole in the same looks.
+The first four trace out to r = 60 instead of 10, with steps up to 1 and an
+affine budget of 300. The object, its spin and the disk's motion stay the
+scene's. A Kerr scene shows a black hole in the same looks.
+
+Their stars and clouds are very far away. `optics::distant_sky` follows each
+ray from r = 60 to infinity with the exact Kerr light equations (an integral
+over 1/r), and g is the shift against an emitter at rest there. Test `looks`:
+the direction agrees within 1e-5 with the same rays traced out to r = 1e7. Until
+2027-01-01 the sky was painted on the sphere r = 60, which put light up to 0.32
+off and, in the low view, drew the bright ring of stretched stars with a radius
+of 23.4 deg instead of 26.9 deg. `plain` still shows the scene's own sky, a
+sphere at the escape radius ([EMISSION.md](EMISSION.md)).
 
 ## What is real and what is not
 

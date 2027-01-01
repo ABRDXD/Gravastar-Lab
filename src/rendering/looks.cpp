@@ -384,11 +384,14 @@ LightSample light_sample(const o::Scene &s, const o::Frame &camera, const o::Sta
         out.azimuth = float(hit[3]);
     } else if (trace.outcome == o::Outcome::escaped) {
         out.kind = Kind::sky;
-        if (ray.background_direction) {
+        if (s.background) {
+            // Real stars are very far away, not on the sphere where tracing ends.
+            const auto sky = o::distant_sky(s.geometry, trace.final,
+                                            o::frequency(initial, camera.basis[0]));
             out.sky_known = true;
-            out.redshift = float(*ray.background_redshift);
+            out.redshift = float(sky.redshift);
             for (std::size_t k = 0; k < 3; ++k)
-                out.direction[k] = float((*ray.background_direction)[k]);
+                out.direction[k] = float(sky.direction[k]);
         }
     } else
         out.kind = trace.outcome == o::Outcome::capture_surface ? Kind::dark : Kind::unresolved;
