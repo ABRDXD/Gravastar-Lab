@@ -5,8 +5,14 @@ again in FP64, stand in for a full FP64 image at 1080p?
 
 **Result.** On nine 1920×1080 views, yes to within 8 of 255 colour levels:
 no ray outcome differed from full FP64 and no pixel was more than 8 levels
-off. It needed 2.2 to 3.3% of the FP64 work. It is not bit-identical, and
-nothing in the studio or the recorder uses it yet.
+off. It needed 2.2 to 3.3% of the FP64 work. It is not bit-identical.
+
+**In the glowing looks (2027-01-01), no:** every ray still ends where FP64
+says, but up to 63 pixels of a 1280×720 picture are more than 8 levels off,
+most of them around stars. So it can improve Fast pictures; Accurate
+pictures should keep FP64 for every ray. `rendering::trace_careful`
+(`rendering/careful.hpp`) is the reusable form. Nothing in the studio or the
+recorder uses it yet.
 
 ## The rule
 
@@ -55,14 +61,43 @@ are 3 to 8 levels off. Also re-tracing pixels that differ from a neighbour by
 more than 24 levels lowers that to 1,344 in `edge_on`, for 10.0% of the FP64
 work instead of 3.3%.
 
+## In the looks, with several rays per pixel, and between frames
+
+`gravastar_look_study`, from each look's own camera (r = 28). "Over 8" counts
+pixels of the developed picture that differ from full FP64 by more than 8 of
+255 levels; "rays" counts wrong outcomes.
+
+| Picture | FP32 alone: rays / over 8 | Careful edges: rays / over 8 | Worst | FP64 work |
+| --- | ---: | ---: | ---: | ---: |
+| gold, 1280×720 | 14 / 63 | 0 / 19 | 67 | 5.0% |
+| blue, 1280×720 | 5 / 34 | 0 / 26 | 55 | 3.8% |
+| glass, 1280×720 | 29 / 115 | 0 / 63 | 131 | 0.8% |
+| radio, 1280×720 | 10 / 0 | 0 / 0 | 1 | 2.5% |
+| gold, 960×540, 2×2 rays per pixel | 47 / 56 | 0 / 11 | 39 | 3.8% |
+| glass, 960×540, 2×2 rays per pixel | 37 / 43 | 0 / 35 | 48 | 0.7% |
+
+**Why stars remain.** The looks draw stars as points placed by the directions
+of neighbouring rays. In the glass picture the sky directions near wrong
+pixels were off by 0.0002 to 0.03 rad, which moves a bright star by part of a
+pixel or changes whether it is drawn. This happens all over the strongly bent
+sky, not at edges. Also redoing rays whose sky direction differs from a
+neighbour's by more than 0.05 rad still left 19 such pixels, for 19% of the
+FP64 work, so no cheap rule removes them.
+
+**Flicker.** Six frames at 640×360, the camera turning 0.0105 rad per frame.
+The error changed by more than 8 levels between two frames in at most 12
+pixels (gold) and 15 (glass), against 28 and 31 with FP32 alone. The real
+motion changes about 12,000 and 8,000 pixels by that much. Nobody has watched
+a video of it.
+
 ## Limits
 
 - Run on a software GPU (Mesa llvmpipe), so this measures correctness, not
   speed. "FP64 work" is the share of right-hand-side calls, not of time. The
   FP32 pass comes on top.
-- One ray per pixel, the plain studio colours and stationary cameras between
-  r = 6.5 and 8. Several rays per pixel, brighter looks with glow, and motion
-  between frames are untested. A steady 3-level error could still flicker.
+- The first table is one ray per pixel in the plain colours, with cameras
+  between r = 6.5 and 8. The looks were measured on one picture each and
+  without their extra edge rays.
 - Two scenes. A new scene or a farther camera needs its own run.
 
 ## Commands
@@ -70,6 +105,8 @@ work instead of 3.3%.
 ```sh
 build/desktop-release/gravastar_edge_study --timing            # speed, no reference
 build/desktop-release/gravastar_edge_study --view edge_on      # scored against FP64
+build/desktop-release/gravastar_look_study --look glass --width 1280 --height 720
+build/desktop-release/gravastar_look_study --look gold --width 640 --height 360 --frames 6
 ```
 
 The scored run traces the whole image in FP64 and is slow. `--timing` runs the
