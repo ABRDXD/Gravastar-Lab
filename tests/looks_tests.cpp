@@ -242,5 +242,62 @@ int main() {
         std::cout << "streak lean, detail " << detail << ": " << lean << '\n';
         GRAVASTAR_REQUIRE(lean > .02, "disk streaks trail behind the rotation");
     }
+    // 7. The sky of the looks is very far away. A ray that leaves at r = 60 must
+    //    point where the same ray really ends up, here followed to r = 1e7
+    //    (an angle of about b / 1e7 is left). Spin signs, poles and charts vary.
+    {
+        auto s = scene("optics_keplerian_stars_v1.json");
+        s.position = {0, 24, 1.47, 0};
+        s.settings.disk = false;
+        s.settings.save_trajectory = false;
+        s.settings.absolute_tolerance = s.settings.relative_tolerance = 1e-11;
+        s.settings.maximum_affine = 1e9;
+        double worst = 0, painted = 0, shift = 0, charts = 0;
+        int rays = 0;
+        for (double spin : {.875, -.875})
+            for (double up : {-.7, -.43, .08, .43, 1.4})
+                for (double right : {-.8, -.43, 0., .3, .43}) {
+                    s.geometry.spin = spin;
+                    const auto launch = o::launch(s.geometry, {0, 24, 1.47, 0}, {-1, up, right});
+                    const auto start = o::transform_state(launch, o::Chart::boyer_lindquist, o::Chart::north);
+                    auto near = s.settings, far = s.settings;
+                    near.outer_radius = 60, near.maximum_step = 1;
+                    far.outer_radius = 1e7, far.maximum_step = 1e6;
+                    const auto a = o::trace_angular(s.geometry, start, o::Chart::north, near);
+                    const auto b = o::trace_angular(s.geometry, start, o::Chart::north, far);
+                    if (a.outcome != o::Outcome::escaped || b.outcome != o::Outcome::escaped)
+                        continue;
+                    ++rays;
+                    const double nu = o::frequency(launch, o::circular_frame(o::metric(s.geometry, launch)).basis[0]);
+                    const auto sky = o::distant_sky(s.geometry, a.final, nu);
+                    const auto end = o::sky_direction(b.final), wall = o::sky_direction(a.final);
+                    const auto bl = o::transform_state(a.final.state, a.final.chart, o::Chart::boyer_lindquist);
+                    const auto same = o::distant_sky(s.geometry, {a.final.affine, bl, 0, o::Chart::boyer_lindquist}, nu);
+                    for (int k = 0; k < 3; ++k) {
+                        worst = std::max(worst, std::abs(sky.direction[k] - end[k]));
+                        painted = std::max(painted, std::abs(wall[k] - end[k]));
+                        charts = std::max(charts, std::abs(sky.direction[k] - same.direction[k]));
+                    }
+                    shift = std::max(shift, std::abs(sky.redshift * std::sqrt(1 - 2e-7) /
+                                                         o::background_emission(s.geometry, b.final, nu, *s.background).redshift - 1));
+                }
+        std::cout << "distant sky, " << rays << " rays: error " << worst << " (painted at r = 60: " << painted
+                  << "), shift " << shift << ", charts " << charts << '\n';
+        GRAVASTAR_REQUIRE(rays >= 40, "most rays of the distant-sky check get away");
+        GRAVASTAR_REQUIRE(worst < 2e-5, "the distant sky is where light really ends up");
+        GRAVASTAR_REQUIRE(shift < 1e-9, "the distant sky has the shift of light from infinity");
+        GRAVASTAR_REQUIRE(charts < 1e-12, "the distant sky does not depend on the chart");
+        // The looks use it; the plain view keeps the scene's own sky.
+        auto view = r::look_view(scene("optics_keplerian_stars_v1.json"), r::Look::glass);
+        const auto camera = o::scene_observer(view);
+        const auto initial = o::scene_pixel(view, camera, 3, 2);
+        const auto t = o::trace_angular(view.geometry, o::transform_state(initial, o::Chart::boyer_lindquist, o::Chart::north),
+                                        o::Chart::north, view.settings);
+        GRAVASTAR_REQUIRE(t.outcome == o::Outcome::escaped, "the corner of the glass view shows sky");
+        const auto sample = r::light_sample(view, camera.frame, initial, t);
+        const auto want = o::distant_sky(view.geometry, t.final, o::frequency(initial, camera.frame.basis[0]));
+        for (int k = 0; k < 3; ++k)
+            GRAVASTAR_REQUIRE(sample.direction[k] == float(want.direction[k]), "looks show the distant sky");
+    }
     std::cout << "PASS: looks\n";
 }
