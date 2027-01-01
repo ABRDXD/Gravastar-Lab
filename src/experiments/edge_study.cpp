@@ -7,10 +7,12 @@
 // needed the most steps. They wind around the object before leaving, so FP32
 // error grows most there, and a wrong one need not differ from its neighbours.
 // With a reference, every rule is scored against the full FP64 image; with
-// --timing the chosen rule is run for real and timed, without a reference.
+// --timing rendering::trace_careful, which applies the chosen rule, is timed
+// without a reference.
 #include "gravastar/optics/chart.hpp"
 #include "gravastar/optics/scene.hpp"
 #include "gravastar/rendering/GpuTracer.hpp"
+#include "gravastar/rendering/careful.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,7 +41,12 @@ struct Traced {
     double gpu_seconds{}, seconds{};
     std::size_t cpu_rays{};
 };
-// Traces the listed pixels of a scene.
+Pixel pixel(const o::Scene &s, const o::Frame &camera, const o::State &initial,
+            const o::Trace &t) {
+    return {t.outcome, o::sample_color(t.outcome, o::ray_sample(s, camera, initial, t)),
+            float(t.final.affine), std::uint32_t(t.rhs_calls)};
+}
+// Traces the listed pixels of a scene, on one CPU thread outside the GPU.
 Traced trace(r::GpuTracer &tracer, const o::Scene &s, const std::vector<int> &list) {
     Traced out;
     out.pixels.resize(list.size());
@@ -63,10 +70,7 @@ Traced trace(r::GpuTracer &tracer, const o::Scene &s, const std::vector<int> &li
             out.cpu_rays += result.fallback[k];
         for (std::size_t i = 0; i < count; ++i) {
             const auto &t = result.rays[i].trace;
-            out.pixels[first + i] = {
-                t.outcome,
-                o::sample_color(t.outcome, o::ray_sample(s, camera.frame, initial[i], t)),
-                float(t.final.affine), std::uint32_t(t.rhs_calls)};
+            out.pixels[first + i] = pixel(s, camera.frame, initial[i], t);
         }
     }
     out.seconds = seconds_since(begin);
@@ -80,11 +84,10 @@ struct Rule {
 };
 constexpr Rule rules[] = {{"outcome", 256, 1e9F, 0},
                           {"outcome+disk_image", 256, 0.5F, 0},
-                          {"outcome+disk_image+longest0.2%", 256, 0.5F, 0.002},
+                          {"outcome+disk_image+longest0.2%", 256, 0.5F, 0.002}, // CarefulRule's default
                           {"outcome+disk_image+longest0.5%", 256, 0.5F, 0.005},
                           {"outcome+disk_image+colour24", 24, 0.5F, 0},
                           {"outcome+disk_image+longest0.2%+colour24", 24, 0.5F, 0.002}};
-constexpr std::size_t chosen = 2;
 bool differs(const Rule &rule, const Pixel &a, const Pixel &b) {
     if (a.outcome != b.outcome)
         return true;
@@ -243,27 +246,29 @@ int main(int argc, char **argv) {
             s.position[1] = v.radius;
             s.position[2] = v.theta;
             s.position[3] = v.phi;
-            const auto quick = trace(fast, o::with_tolerance(s, fast_tolerance), all);
-            std::cout << "view=" << v.name << " fp32_s=" << quick.seconds
-                      << " fp32_gpu_s=" << quick.gpu_seconds << " fp32_cpu_rays=" << quick.cpu_rays;
+            std::cout << "view=" << v.name;
             if (timing) {
-                auto image = quick.pixels;
-                int passes = 0;
-                double gpu = 0;
-                const auto begin = Clock::now();
-                const auto redone = repair(rules[chosen], image, width, height, passes,
-                                           [&](const std::vector<int> &list) {
-                                               auto t = trace(accurate, s, list);
-                                               gpu += t.gpu_seconds;
-                                               return std::move(t.pixels);
-                                           });
-                const double edges = seconds_since(begin);
-                std::cout << " rule=" << rules[chosen].name << " redone=" << redone << " ("
-                          << 100. * double(redone) / double(all.size()) << "%) passes=" << passes
-                          << " edges_s=" << edges << " edges_gpu_s=" << gpu
-                          << " total_s=" << quick.seconds + edges << std::endl;
+                std::vector<Pixel> image(all.size());
+                const auto t = r::trace_careful(
+                    fast, accurate, s,
+                    [&](std::size_t p, const o::Frame &camera, const o::State &initial,
+                        const o::Trace &ray) { image[p] = pixel(s, camera, initial, ray); });
+                std::size_t cpu = 0;
+                for (std::size_t k = 1; k < t.fallback.size(); ++k)
+                    cpu += t.fallback[k];
+                std::cout << " fp32_s=" << t.fast_seconds
+                          << " fp32_gpu_s=" << t.fast_gpu_milliseconds / 1000
+                          << " redone=" << t.redone << " ("
+                          << 100. * double(t.redone) / double(t.rays)
+                          << "%) edges_s=" << t.careful_seconds
+                          << " edges_gpu_s=" << t.careful_gpu_milliseconds / 1000
+                          << " setup_s=" << t.preparation_milliseconds / 1000 << " cpu_rays=" << cpu
+                          << " total_s=" << t.fast_seconds + t.careful_seconds << std::endl;
                 continue;
             }
+            const auto quick = trace(fast, o::with_tolerance(s, fast_tolerance), all);
+            std::cout << " fp32_s=" << quick.seconds << " fp32_gpu_s=" << quick.gpu_seconds
+                      << " fp32_cpu_rays=" << quick.cpu_rays;
             const auto reference = trace(accurate, s, all);
             double cost = 0;
             for (const auto &p : reference.pixels)

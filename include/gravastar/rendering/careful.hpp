@@ -32,7 +32,9 @@ std::size_t redo_risky(std::vector<RayMark> &marks, int width, int height, const
 struct CarefulResult {
     std::size_t rays{}, redone{};
     std::array<std::size_t, 7> fallback{}; // GpuTracer::reasons, both passes
-    double fast_seconds{}, careful_seconds{}, gpu_milliseconds{};
+    double fast_seconds{}, careful_seconds{};              // wall time of each pass
+    double fast_gpu_milliseconds{}, careful_gpu_milliseconds{}; // of which on the GPU
+    double preparation_milliseconds{};                     // building kernels, first use only
     bool cancelled{};
 };
 // Receives ray `index` = y * width + x. Called from several threads, never

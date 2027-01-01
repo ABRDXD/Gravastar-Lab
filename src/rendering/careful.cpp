@@ -119,7 +119,9 @@ CarefulResult trace_careful(GpuTracer &fast, GpuTracer &accurate, const o::Scene
                 out.cancelled = true;
                 return false;
             }
-            out.gpu_milliseconds += result.gpu_milliseconds;
+            (&tracer == &fast ? out.fast_gpu_milliseconds : out.careful_gpu_milliseconds) +=
+                result.gpu_milliseconds;
+            out.preparation_milliseconds += result.preparation_milliseconds;
             for (std::size_t r = 0; r < out.fallback.size(); ++r)
                 out.fallback[r] += result.fallback[r];
             parallel_ranges(size, [&](std::size_t a, std::size_t b) {

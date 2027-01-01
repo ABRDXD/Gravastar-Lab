@@ -101,11 +101,46 @@ pixels (gold) and 15 (glass), against 28 and 31 with FP32 alone. The real
 motion changes about 12,000 and 8,000 pixels by that much. Nobody has watched
 a video of it.
 
+## Speed on an RTX 3050
+
+`gravastar_edge_study --timing` at commit dc5026b, 1920×1080, RTX 3050 6GB
+Laptop GPU, run by Abhinav on 2027-01-01. One run per view.
+
+| View | FP32 pass: all / on the GPU | Redone in FP64 | Edges: all / on the GPU | Total |
+| --- | ---: | ---: | ---: | ---: |
+| `default` | 14.91 / 1.51 s | 32,523 (1.57%) | 14.82 / 6.33 s | 29.73 s |
+| `low_close` | 18.17 / 3.99 s | 30,620 (1.48%) | 6.04 / 5.47 s | 24.21 s |
+| `edge_on` | 15.17 / 4.08 s | 62,619 (3.02%) | 12.41 / 11.50 s | 27.58 s |
+| `near_pole` | 16.15 / 4.06 s | 42,643 (2.06%) | 10.85 / 10.15 s | 27.01 s |
+| `kerr_edge_on` | 6.04 / 1.45 s | 30,186 (1.46%) | 4.10 / 3.86 s | 10.14 s |
+| `check_mid` | 14.20 / 3.64 s | 41,996 (2.03%) | 10.83 / 10.07 s | 25.03 s |
+| `check_south` | 18.24 / 3.91 s | 32,174 (1.55%) | 6.14 / 5.76 s | 24.37 s |
+| `unseen_high` | 13.78 / 3.74 s | 46,469 (2.24%) | 13.62 / 12.78 s | 27.40 s |
+| `unseen_low` | 15.98 / 3.15 s | 46,929 (2.26%) | 9.43 / 8.71 s | 25.41 s |
+
+**Against full FP64, about 9 to 17 times faster, as an estimate.** Full FP64
+was not timed. Dividing each view's FP64 GPU time by its share of the FP64 work
+in the first table gives about 3 to 8 minutes per picture.
+
+**These totals are too high.** That version of the tool worked out the colour of
+every pixel on one CPU thread. At 960×540 on the cloud machine, that took 3.1 s
+of the 4.3 s spent outside the GPU in `default`, 2.2 of 3.4 s in `edge_on` and
+0.8 of 1.6 s in `kerr_edge_on`: the same order as on the laptop (13.4, 11.1 and
+4.6 s at 1080p). Reading results back from the GPU costs every view the same, so
+it can explain at most the 4.6 s seen in `kerr_edge_on`. `--timing` now times
+`trace_careful` itself, which uses every CPU thread and redoes the same rays.
+**It has not been run on the RTX 3050 yet.**
+
+The `default` view came first and spent 8.5 s of its edge pass outside the GPU;
+the others spent under 1 s. Preparing the FP64 kernel, once per start, is the
+likely cause. `setup_s` now shows it.
+
 ## Limits
 
-- Run on a software GPU (Mesa llvmpipe), so this measures correctness, not
-  speed. "FP64 work" is the share of right-hand-side calls, not of time. The
-  FP32 pass comes on top.
+- Colours and outcomes were compared on a software GPU (Mesa llvmpipe) only.
+  The RTX 3050 run timed the pictures but did not score them.
+- "FP64 work" is the share of right-hand-side calls, not of time. The FP32 pass
+  comes on top.
 - The first table is one ray per pixel in the plain colours, with cameras
   between r = 6.5 and 8. The looks were measured on one picture each and
   without their extra edge rays.
@@ -120,5 +155,5 @@ build/desktop-release/gravastar_look_study --look glass --width 1280 --height 72
 build/desktop-release/gravastar_look_study --look gold --width 640 --height 360 --frames 6
 ```
 
-The scored run traces the whole image in FP64 and is slow. `--timing` runs the
-chosen rule for real, re-tracing only what it flags.
+The scored run traces the whole image in FP64 and is slow. `--timing` times
+`trace_careful`, which re-traces only what the rule flags.
